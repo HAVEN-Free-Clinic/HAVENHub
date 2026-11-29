@@ -79,7 +79,9 @@ export type RenewalContext = {
    * The subset of currentDepartments the person may RENEW in for the cycle asked
    * about. Equal to currentDepartments except on a DIRECTOR cycle, where a
    * department drops out while the director's one-year term in it still has time
-   * to run (see directorTermIsUp). TRANSFER still reads currentDepartments.
+   * to run (see directorTermIsUp, and RUN_CONTINUITY_GROUPS for the paired
+   * departments whose terms count as one run). TRANSFER still reads
+   * currentDepartments.
    */
   renewableDepartments: string[];
   /**
@@ -99,6 +101,30 @@ const DIRECTOR_TERM_YEARS = 1;
  * never pull a term forward by a whole term.
  */
 const TERM_DATE_SLACK_DAYS = 45;
+
+/**
+ * Department codes that count as ONE directorship when dating a director's run.
+ *
+ * Moving between the arms of a single program is a redeployment within that
+ * program, not the start of a new appointment, so the one-year clock keeps
+ * running across the move. Without this, a director who moved arms in the
+ * summer looked to the Hub like a first-year director and lost Renew: three of
+ * the five Patient Navigation directors renewing for Spring 2027 were blocked
+ * that way, one of them after two unbroken years in the program.
+ *
+ * Only run DATING is affected. renewableDepartments is still drawn from
+ * currentDepartments, so pairing two codes can never let someone renew into a
+ * department they do not currently hold -- it only stops an internal move from
+ * resetting the clock on the one they do.
+ */
+const RUN_CONTINUITY_GROUPS: readonly (readonly string[])[] = [
+  ["PNLC", "PNTC"], // Patient Navigation: Longitudinal Care / Transfer of Care
+];
+
+/** The codes whose director terms count as the same run as `code`, itself included. */
+export function runContinuityPeers(code: string): Set<string> {
+  return new Set(RUN_CONTINUITY_GROUPS.find((g) => g.includes(code)) ?? [code]);
+}
 
 function addYears(d: Date, years: number): Date {
   const out = new Date(d);
@@ -204,7 +230,11 @@ export async function getRenewalContext(
     const termsWithDirectorRecords = new Set(directorTerms.map((r) => r.termId));
     renewableDepartments = [];
     for (const code of currentDepartments) {
-      const inDept = person.memberships.filter((m) => m.department.code === code);
+      // Peers, not the code alone: a move between the arms of one program
+      // (RUN_CONTINUITY_GROUPS) extends the run instead of restarting it. The
+      // run still STARTS from this department's own latest term.
+      const peers = runContinuityPeers(code);
+      const inDept = person.memberships.filter((m) => peers.has(m.department.code));
       const fromTermId = latestMemberships.find((m) => m.department.code === code)!.termId;
       const runStart = directorRunStart({
         terms,

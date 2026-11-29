@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { resetDb } from "@/platform/test/db";
 import { prisma } from "@/platform/db";
-import { directorRunStart, directorTermIsUp, getRenewalContext, resolveRenewalPrefill, resolveReturningPersonId } from "./renewal";
+import { directorRunStart, directorTermIsUp, getRenewalContext, resolveRenewalPrefill, resolveReturningPersonId, runContinuityPeers } from "./renewal";
 
 beforeEach(async () => { await resetDb(); });
 afterEach(async () => { await resetDb(); });
@@ -293,6 +293,59 @@ it("leaves volunteer renewals and calls without a cycle term unchanged", async (
   await prisma.termMembership.create({ data: { personId: p.id, termId: fa26.id, departmentId: dept.id, kind: "VOLUNTEER", status: "ACTIVE" } });
   expect((await getRenewalContext(p.id, "b@yale.edu", "VOLUNTEER", SP27_START)).renewableDepartments).toEqual(["SRHD"]);
   expect((await getRenewalContext(p.id, "b@yale.edu", "DIRECTOR")).renewableDepartments).toEqual(["SRHD"]);
+});
+
+// ---------------------------------------------------------------------------
+// Paired departments: a move between the arms of one program keeps the run.
+// ---------------------------------------------------------------------------
+
+it("keeps a director's run across a move between paired departments", async () => {
+  // SP26 PNLC -> SU26 PNTC -> FA26 PNTC. The arms of Patient Navigation are one
+  // program, so the year runs from SP26 and is up by SP27. Dated from the SU26
+  // move instead, this director would not renew until the following autumn.
+  const fa25 = await makeTerm("FA25", "2025-08-25");
+  const sp26 = await makeTerm("SP26", "2026-01-12");
+  const su26 = await makeTerm("SU26", "2026-05-30");
+  const fa26 = await makeTerm("FA26", "2026-10-03");
+  const pnlc = await prisma.department.create({ data: { code: "PNLC", name: "PNLC" } });
+  const pntc = await prisma.department.create({ data: { code: "PNTC", name: "PNTC" } });
+  const other = await prisma.department.create({ data: { code: "MDIC", name: "MDIC" } });
+  const dir = await prisma.person.create({ data: { name: "Nav Director", status: "ACTIVE" } });
+  const someoneElse = await prisma.person.create({ data: { name: "Other Director", status: "ACTIVE" } });
+  // FA25 has a board on file without them, so the walk stops there rather than
+  // running out of history (which would read as "up" for the wrong reason).
+  await director(someoneElse.id, fa25.id, other.id);
+  await director(dir.id, sp26.id, pnlc.id);
+  await director(dir.id, su26.id, pntc.id);
+  await director(dir.id, fa26.id, pntc.id);
+
+  const ctx = await getRenewalContext(dir.id, "nav@yale.edu", "DIRECTOR", SP27_START);
+  expect(ctx.currentDepartments).toEqual(["PNTC"]);
+  expect(ctx.renewableDepartments).toEqual(["PNTC"]);
+  expect(ctx.termNotUp).toEqual([]);
+});
+
+it("still resets the clock on a move between unpaired departments", async () => {
+  // The pairing is deliberate and narrow: an ordinary department change is a new
+  // appointment and starts a new year.
+  const sp26 = await makeTerm("SP26", "2026-01-12");
+  const fa26 = await makeTerm("FA26", "2026-10-03");
+  const mdic = await prisma.department.create({ data: { code: "MDIC", name: "MDIC" } });
+  const meds = await prisma.department.create({ data: { code: "MEDS", name: "MEDS" } });
+  const dir = await prisma.person.create({ data: { name: "Moved Director", status: "ACTIVE" } });
+  await director(dir.id, sp26.id, mdic.id);
+  await director(dir.id, fa26.id, meds.id);
+
+  const ctx = await getRenewalContext(dir.id, "moved@yale.edu", "DIRECTOR", SP27_START);
+  expect(ctx.currentDepartments).toEqual(["MEDS"]);
+  expect(ctx.renewableDepartments).toEqual([]);
+  expect(ctx.termNotUp).toEqual([{ department: "MEDS", termUpOn: new Date("2027-10-03") }]);
+});
+
+it("runContinuityPeers pairs the Patient Navigation arms and leaves other codes alone", () => {
+  expect(runContinuityPeers("PNLC")).toEqual(new Set(["PNLC", "PNTC"]));
+  expect(runContinuityPeers("PNTC")).toEqual(new Set(["PNLC", "PNTC"]));
+  expect(runContinuityPeers("MDIC")).toEqual(new Set(["MDIC"]));
 });
 
 it("directorRunStart and directorTermIsUp", () => {

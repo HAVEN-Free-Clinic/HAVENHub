@@ -26,6 +26,7 @@ import { getActiveTerm } from "@/platform/terms/active-term";
 import { isStrikeSubject, isReportSubject } from "./self-exclusion";
 import { personNameSearchClauses, comparePersonName } from "@/platform/person-name";
 import { PERSON_NAME_ORDER } from "@/platform/person-name";
+import { yaleEmailForNetId } from "@/platform/auth/match-person";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -889,6 +890,49 @@ export async function getRehireFlag(personId: string): Promise<RehireFlag> {
     setAt: person.doNotRehireSetAt,
     setByName: setter?.name ?? null,
   };
+}
+
+/**
+ * Which applicants belong to someone flagged do-not-rehire, as applicant id ->
+ * the flagged Person's id.
+ *
+ * An applicant matches on their account link, or on the email they applied
+ * with: the flagged person's contact address or their NetID's Yale address.
+ * The email match is what catches a returning member who applied signed out,
+ * or before the hub linked them, and would otherwise show no flag at all. Only
+ * the application email is compared, because it is verified by SSO or a magic
+ * link; the NetID typed into the form is not, and is ignored.
+ *
+ * One query however many applicants are asked about. ADVISORY ONLY, exactly as
+ * getRehireFlag: callers show it to a reviewer and never filter on it.
+ */
+export async function flaggedPersonIdsForApplicants(
+  applicants: { id: string; applicantPersonId: string | null; emailLower: string }[],
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (applicants.length === 0) return result;
+  const flagged = await prisma.person.findMany({
+    where: { doNotRehire: true },
+    select: { id: true, netId: true, contactEmail: true },
+  });
+  if (flagged.length === 0) return result;
+  const flaggedIds = new Set(flagged.map((p) => p.id));
+  const personIdByEmail = new Map<string, string>();
+  for (const p of flagged) {
+    const contact = p.contactEmail?.trim().toLowerCase();
+    if (contact) personIdByEmail.set(contact, p.id);
+    const netId = p.netId?.trim().toLowerCase();
+    if (netId) personIdByEmail.set(yaleEmailForNetId(netId), p.id);
+  }
+  for (const a of applicants) {
+    if (a.applicantPersonId && flaggedIds.has(a.applicantPersonId)) {
+      result.set(a.id, a.applicantPersonId);
+      continue;
+    }
+    const byEmail = personIdByEmail.get(a.emailLower.trim().toLowerCase());
+    if (byEmail) result.set(a.id, byEmail);
+  }
+  return result;
 }
 
 /**

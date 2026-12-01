@@ -60,9 +60,13 @@ describe("infoSessionStatus", () => {
     expect(infoSessionStatus({ phase: "UPCOMING", attended: false, applicantType: "NEW" })).toBe("NOT_YET");
     expect(infoSessionStatus({ phase: "ENDED", attended: false, applicantType: "NEW" })).toBe("FLAGGED");
   });
-  it("flags renewals too, unless they are added to the exempt list", () => {
-    expect(INFO_SESSION_EXEMPT_APPLICANT_TYPES).not.toContain("RENEWAL");
-    expect(infoSessionStatus({ phase: "ENDED", attended: false, applicantType: "RENEWAL" })).toBe("FLAGGED");
+  it("never flags a renewal, before or after the last session", () => {
+    expect(INFO_SESSION_EXEMPT_APPLICANT_TYPES).toContain("RENEWAL");
+    expect(infoSessionStatus({ phase: "UPCOMING", attended: false, applicantType: "RENEWAL" })).toBe("EXEMPT");
+    expect(infoSessionStatus({ phase: "ENDED", attended: false, applicantType: "RENEWAL" })).toBe("EXEMPT");
+    expect(INFO_SESSION_BADGE.EXEMPT).toBeNull();
+    // A transfer is new to the department, so the rule still applies to them.
+    expect(infoSessionStatus({ phase: "ENDED", attended: false, applicantType: "TRANSFER" })).toBe("FLAGGED");
   });
   it("is ATTENDED whenever they checked in, and only flags get a badge", () => {
     expect(infoSessionStatus({ phase: "ENDED", attended: true, applicantType: "NEW" })).toBe("ATTENDED");

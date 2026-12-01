@@ -75,11 +75,16 @@ describe("infoSessionStatuses", () => {
     expect(res.byApplicationId.get(missed.id)).toBe("FLAGGED");
   });
 
-  it("reads 'not yet' before the last session has ended, and flags renewals after it", async () => {
+  it("reads 'not yet' before the last session has ended and flags after it, but never a renewal", async () => {
     const { cycle } = await seed();
+    const fresh = await mkApp(cycle.id, "fresh");
     const renewal = await mkApp(cycle.id, "ren", { type: "RENEWAL" });
-    expect((await infoSessionStatuses(cycle.id, [renewal], BEFORE)).byApplicationId.get(renewal.id)).toBe("NOT_YET");
-    expect((await infoSessionStatuses(cycle.id, [renewal], AFTER)).byApplicationId.get(renewal.id)).toBe("FLAGGED");
+    const before = await infoSessionStatuses(cycle.id, [fresh, renewal], BEFORE);
+    expect(before.byApplicationId.get(fresh.id)).toBe("NOT_YET");
+    expect(before.byApplicationId.get(renewal.id)).toBe("EXEMPT");
+    const after = await infoSessionStatuses(cycle.id, [fresh, renewal], AFTER);
+    expect(after.byApplicationId.get(fresh.id)).toBe("FLAGGED");
+    expect(after.byApplicationId.get(renewal.id)).toBe("EXEMPT");
   });
 
   it("flags nobody on a cycle with no info sessions", async () => {

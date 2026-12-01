@@ -813,6 +813,46 @@ it("does not challenge a waitlisted applicant typed in by hand, or tell them to 
   expect(outcome.blockers).toEqual([]);
 });
 
+it("does not challenge an applicant still in review typed in by hand, or tell them to apply", async () => {
+  const { cycle, lead, door } = await seed();
+  // Submitted and undecided: no Person, no Acceptance, not on the waitlist.
+  const applicant = await prisma.applicant.create({
+    data: {
+      cycleId: cycle.id,
+      firstName: "Rita",
+      lastName: "Review",
+      email: "rita@yale.edu",
+      emailLower: "rita@yale.edu",
+    },
+  });
+  await prisma.application.create({
+    data: {
+      cycleId: cycle.id,
+      applicantId: applicant.id,
+      answers: {},
+      applicantType: "NEW",
+      departmentChoices: ["SRHD"],
+      routedDepartmentCode: "SRHD",
+    },
+  });
+  const event = await trainingEvent(cycle.id, lead.id);
+
+  // No `confirmed` flag: an address the cycle already holds an application for
+  // is not the stranger the door asks about.
+  const outcome = await recordEventCheckIn(
+    event.id,
+    { kind: "walkUp", name: "Rita Review", email: "RITA@yale.edu" },
+    door.id,
+  );
+
+  expect(outcome.notOnAcceptedList).toBe(false);
+  expect(outcome.waitlisted).toBe(false);
+  expect(outcome.blockers).toEqual([]);
+  expect(await prisma.emailLog.count({ where: { template: "attendance-nudge" } })).toBe(0);
+  const row = await prisma.eventAttendance.findUniqueOrThrow({ where: { id: outcome.attendanceId } });
+  expect(row.attendeeEmail).toBe("rita@yale.edu");
+});
+
 it("refuses a waitlisted target from another cycle, or one that is no longer waitlisted", async () => {
   const { term, cycle, lead, door } = await seed();
   const other = await prisma.recruitmentCycle.create({

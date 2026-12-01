@@ -38,7 +38,7 @@ import { Card } from "@/platform/ui/card";
 import { SectionHeader } from "@/platform/ui/section-header";
 import { DescriptionList, DetailRow } from "@/platform/ui/description-list";
 import { Alert } from "@/platform/ui/alert";
-import { getRehireFlag } from "@/modules/incidents/services/disciplinary";
+import { getRehireFlag, flaggedPersonIdsForApplicants } from "@/modules/incidents/services/disciplinary";
 import { ConfirmButton } from "@/platform/ui/confirm-button";
 import { prisma } from "@/platform/db";
 import { RescindAcceptanceNotice } from "@/modules/recruitment/components/rescind-acceptance-notice";
@@ -104,12 +104,13 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
     : app.cycle.departments.filter((d) => scope.departmentCodes.includes(d) && app.departmentChoices.includes(d));
   // Do-not-rehire, when this applicant is a known past member. Advisory: it is
   // rendered for the reviewer to weigh, and deliberately does not gate, filter,
-  // or hide anything on this page. Only resolvable for an applicant already
-  // linked to a Person; a returning alum who has not been matched yet shows no
-  // flag, which is a limitation of the link, not a statement about them.
-  const rehireFlag = app.applicant.applicantPersonId
-    ? await getRehireFlag(app.applicant.applicantPersonId)
-    : null;
+  // or hide anything on this page. Resolved on the account link, or on the
+  // email they applied with when they are not linked, so a returning member who
+  // applied signed out still shows the flag.
+  const rehirePersonId =
+    (await flaggedPersonIdsForApplicants([app.applicant])).get(app.applicant.id) ?? null;
+  const rehireFlag = rehirePersonId ? await getRehireFlag(rehirePersonId) : null;
+  const rehireMatchedByEmail = rehirePersonId !== null && rehirePersonId !== app.applicant.applicantPersonId;
   // Whether a "returning" applicant is genuinely continuous, or coming back
   // after sitting terms out. Same limitation as the flag above: only resolvable
   // for an applicant already linked to a Person.
@@ -322,6 +323,12 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
             {rehireFlag.setAt ? <> on <DateTime value={rehireFlag.setAt} /></> : null}. Weigh it
             alongside the application; it does not decide the outcome on its own.
           </p>
+          {rehireMatchedByEmail && (
+            <p className="mt-1 text-xs">
+              Matched on the email this application was submitted with; the application is not
+              linked to their hub account.
+            </p>
+          )}
         </Alert>
       )}
 

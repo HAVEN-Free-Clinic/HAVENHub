@@ -58,6 +58,7 @@ import { LanguageFilter } from "@/modules/recruitment/components/language-filter
 import { InfoSessionFilter } from "@/modules/recruitment/components/info-session-filter";
 import { infoSessionStatuses } from "@/modules/recruitment/services/info-session-flags";
 import { INFO_SESSION_BADGE } from "@/modules/recruitment/engine/info-session";
+import { flaggedPersonIdsForApplicants } from "@/modules/incidents/services/disciplinary";
 import {
   RosterRowCheckbox,
   RosterSelectAll,
@@ -207,6 +208,11 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
   // cycle with no info sessions, and the badge, filter and count stay off the
   // page in that case.
   const infoSessions = await infoSessionStatuses(id, apps);
+  // Do-not-rehire, for the whole roster in one query. Advisory, like the notice
+  // on the application itself: a badge for the reviewer, never a filter.
+  const rehireFlagged = await flaggedPersonIdsForApplicants(
+    apps.map((a) => ({ id: a.applicantId, applicantPersonId: a.applicant.applicantPersonId, emailLower: a.applicant.emailLower })),
+  );
   const infoFilter = infoSessions.phase !== "NONE" && infoParam === "flagged" ? "flagged" : null;
   const byDecision = decisionFilter
     ? rows.filter((a) => rosterDecision({ acceptances: a.acceptances, applicationDecision: a.decision, interviews: a.interviews, dualAppointments: a.dualAppointments }).status === decisionFilter)
@@ -412,6 +418,11 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
                       const badge = status ? INFO_SESSION_BADGE[status] : null;
                       return badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null;
                     })()}
+                    {rehireFlagged.has(a.applicantId) && (
+                      <Badge tone="warning" title="Flagged do-not-rehire. Open the application for the note and who set it.">
+                        Do not rehire
+                      </Badge>
+                    )}
                     {dual && (
                       <Badge
                         tone={dual.status === "APPROVED" ? "success" : "warning"}

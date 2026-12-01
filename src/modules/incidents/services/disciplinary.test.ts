@@ -87,6 +87,7 @@ import {
   subjectFacingDetail,
   setDoNotRehire,
   getRehireFlag,
+  flaggedPersonIdsForApplicants,
   linkActionToReport,
   DISCIPLINARY_CATEGORIES,
   DisciplinaryForbiddenError,
@@ -1418,6 +1419,32 @@ describe("do-not-rehire flag", () => {
     await expect(
       setDoNotRehire(central.id, "nope", { doNotRehire: true })
     ).rejects.toBeInstanceOf(DisciplinaryNotFoundError);
+  });
+
+  it("finds flagged applicants by account link or by the email they applied with", async () => {
+    const central = await createPerson("Central", "cen-match");
+    await grantPermission(central.id, "incidents.manage");
+    const linked = await createPerson("Linked", "lnk1");
+    const byNetId = await createPerson("By NetID", "ab123");
+    const byContact = await prisma.person.create({ data: { name: "By Contact", contactEmail: "Past.Member@yale.edu" } });
+    const clean = await createPerson("Clean", "cl999");
+    for (const p of [linked, byNetId, byContact]) {
+      await setDoNotRehire(central.id, p.id, { doNotRehire: true, note: null });
+    }
+
+    const found = await flaggedPersonIdsForApplicants([
+      { id: "a-linked", applicantPersonId: linked.id, emailLower: "someone.else@yale.edu" },
+      { id: "a-netid", applicantPersonId: null, emailLower: "ab123@yale.edu" },
+      { id: "a-contact", applicantPersonId: null, emailLower: "past.member@yale.edu" },
+      { id: "a-clean", applicantPersonId: clean.id, emailLower: "cl999@yale.edu" },
+      { id: "a-stranger", applicantPersonId: null, emailLower: "new.person@yale.edu" },
+    ]);
+
+    expect(found.get("a-linked")).toBe(linked.id);
+    expect(found.get("a-netid")).toBe(byNetId.id);
+    expect(found.get("a-contact")).toBe(byContact.id);
+    expect(found.has("a-clean")).toBe(false);
+    expect(found.has("a-stranger")).toBe(false);
   });
 
   // Unflagged and unknown both read as "no flag" so callers render one state

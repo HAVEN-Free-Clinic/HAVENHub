@@ -95,22 +95,35 @@ export const ACCEPTED_APPLICANT_BLOCKERS: AttendanceBlockers = {
 export const WAITLISTED_APPLICANT_BLOCKERS: AttendanceBlockers = { keys: [], items: [] };
 
 /**
+ * What an applicant who has submitted and is still awaiting a decision is told:
+ * nothing.
+ *
+ * They applied without a hub account, so their attendance row is unlinked and
+ * used to fall through to the stranger's message. "Submit an application" is
+ * wrong for someone whose application is already in, and it is what an info
+ * session attendee entered by hand after the fact would have been mailed. Like
+ * a waitlisted applicant, they owe nothing until the clinic decides.
+ */
+export const APPLIED_APPLICANT_BLOCKERS: AttendanceBlockers = { keys: [], items: [] };
+
+/**
  * Where an unlinked attendee stands with the event's cycle.
  *
- * Three states rather than the boolean this started as, because the door and the
- * nudge both have three things to say and only ever had words for two: someone
- * the cycle accepted owes a contract, someone it waitlisted owes nothing yet,
- * and someone it has never heard of owes an application. Collapsing the middle
- * one into either neighbour produces a message that is wrong in a way the
- * recipient will mail a director about.
+ * Four states rather than the boolean this started as: someone the cycle
+ * accepted owes a contract, someone it waitlisted owes nothing yet, someone
+ * whose application is submitted and undecided owes nothing either, and someone
+ * it has never heard of owes an application. Collapsing any of the middle ones
+ * into a neighbour produces a message that is wrong in a way the recipient will
+ * mail a director about.
  */
-export type ApplicantStanding = "accepted" | "waitlisted" | "unknown";
+export type ApplicantStanding = "accepted" | "waitlisted" | "applied" | "unknown";
 
 /** The message each standing gets. One mapping, so the door's chips, the check-in
  *  snapshot and the follow-up email cannot disagree about one person. */
 export function blockersForStanding(standing: ApplicantStanding): AttendanceBlockers {
   if (standing === "accepted") return ACCEPTED_APPLICANT_BLOCKERS;
   if (standing === "waitlisted") return WAITLISTED_APPLICANT_BLOCKERS;
+  if (standing === "applied") return APPLIED_APPLICANT_BLOCKERS;
   return WALK_UP_BLOCKERS;
 }
 
@@ -186,7 +199,15 @@ export async function resolveApplicantStanding(
     },
     select: { id: true },
   });
-  return waitlisted ? "waitlisted" : "unknown";
+  if (waitlisted) return "waitlisted";
+
+  // Any other submitted application: in review, or already rejected. Either way
+  // they have applied, so the stranger's "submit an application" is not for them.
+  const applied = await prisma.application.findFirst({
+    where: { cycleId, status: "SUBMITTED", applicant: { emailLower } },
+    select: { id: true },
+  });
+  return applied ? "applied" : "unknown";
 }
 
 /**

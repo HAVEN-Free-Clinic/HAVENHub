@@ -3,8 +3,8 @@ import type { ApplicantType } from "@prisma/client";
 /**
  * Info-session attendance as a review signal.
  *
- * Product's rule: an applicant with no info-session check-in is flagged for
- * rejection. It is a flag, never an automatic outcome: nothing here rejects
+ * Product's rule: a new applicant with no info-session check-in is flagged for
+ * rejection. Renewals are exempt (see INFO_SESSION_EXEMPT_APPLICANT_TYPES). It is a flag, never an automatic outcome: nothing here rejects
  * anyone or blocks a submission. A reviewer sees it, can filter on it, and a
  * recruitment lead can reject the flagged cohort in one deliberate step.
  *
@@ -14,11 +14,12 @@ import type { ApplicantType } from "@prisma/client";
  */
 
 /**
- * Applicant types that are never flagged. Empty today: product said the rule
- * applies to everyone, renewals included. Put "RENEWAL" here to exempt
- * returning members if that changes.
+ * Applicant types that are never flagged. Renewals are exempt: a returning
+ * director or volunteer already knows the role, and recruitment does not ask
+ * them to attend an info session. They show no badge, are left out of the
+ * flagged filter, and are skipped by the bulk rejection.
  */
-export const INFO_SESSION_EXEMPT_APPLICANT_TYPES: readonly ApplicantType[] = Object.freeze([]);
+export const INFO_SESSION_EXEMPT_APPLICANT_TYPES: readonly ApplicantType[] = Object.freeze(["RENEWAL"] as const);
 
 /** An event with no end time counts as running this long. */
 export const INFO_SESSION_DEFAULT_LENGTH_MS = 60 * 60 * 1000;

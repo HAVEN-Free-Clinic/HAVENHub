@@ -4,7 +4,7 @@ import { prisma } from "@/platform/db";
 import { RecruitmentAuthError, AcceptanceError } from "./review";
 import * as review from "./review";
 import { createInterview, InterviewError } from "./interviews";
-import { decideInterview } from "./interview-decisions";
+import { decideInterview, clearInterviewDecision } from "./interview-decisions";
 
 async function seedInterview() {
   const term = await prisma.term.create({ data: { code: "FA26", name: "Fall", startDate: new Date(), endDate: new Date(), status: "ACTIVE" } });
@@ -157,4 +157,26 @@ it("refuses to accept an interview whose application is a DRAFT and mints no Acc
   await prisma.application.update({ where: { id: application.id }, data: { status: "DRAFT" } });
   await expect(decideInterview(iv.id, "ACCEPT", director.id, null)).rejects.toBeInstanceOf(InterviewError);
   expect(await prisma.acceptance.count({ where: { applicationId: application.id } })).toBe(0);
+});
+
+it("clears a mistaken ACCEPT back to undecided, removes the acceptance and keeps the notes", async () => {
+  const { iv, director, application } = await seedInterview();
+  await prisma.interview.update({ where: { id: iv.id }, data: { notes: "tell Parker if rejected" } });
+  await decideInterview(iv.id, "ACCEPT", director.id, null);
+  const cleared = await clearInterviewDecision(iv.id, director.id);
+  expect(cleared.decision).toBe("PENDING");
+  expect(cleared.decidedAt).toBeNull();
+  expect(cleared.notes).toBe("tell Parker if rejected");
+  const acc = await prisma.acceptance.findUnique({ where: { applicationId_departmentCode: { applicationId: application.id, departmentCode: "EDUC" } } });
+  expect(acc).toBeNull();
+});
+
+it("refuses to clear once the acceptance was emailed, and refuses outsiders and undecided interviews", async () => {
+  const { iv, director, outsider, application } = await seedInterview();
+  await expect(clearInterviewDecision(iv.id, director.id)).rejects.toBeInstanceOf(InterviewError);
+  await decideInterview(iv.id, "ACCEPT", director.id, null);
+  await expect(clearInterviewDecision(iv.id, outsider.id)).rejects.toBeInstanceOf(RecruitmentAuthError);
+  await prisma.acceptance.update({ where: { applicationId_departmentCode: { applicationId: application.id, departmentCode: "EDUC" } }, data: { emailedAt: new Date() } });
+  await expect(clearInterviewDecision(iv.id, director.id)).rejects.toBeInstanceOf(AcceptanceError);
+  expect((await prisma.interview.findUniqueOrThrow({ where: { id: iv.id } })).decision).toBe("ACCEPT");
 });

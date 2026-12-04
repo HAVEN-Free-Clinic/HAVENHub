@@ -10,7 +10,7 @@ import { reviewScope, recordApplicationView } from "@/modules/recruitment/servic
 import { CycleLockedNotice } from "@/modules/recruitment/components/cycle-locked-notice";
 import { evaluationSummary } from "@/modules/recruitment/engine/interview-eval";
 import { isDecidedWithoutInterview } from "@/modules/recruitment/engine/interview-mode";
-import { scheduleAction, addPanelistAction, removePanelistAction, sendInviteAction, decideAction, rescindAcceptanceAction, submitEvaluationAction } from "../actions";
+import { scheduleAction, addPanelistAction, removePanelistAction, sendInviteAction, decideAction, clearDecisionAction, rescindAcceptanceAction, submitEvaluationAction } from "../actions";
 import { SetBreadcrumb } from "@/platform/ui/breadcrumb-context";
 import { interviewDetailTrail } from "@/modules/recruitment/breadcrumbs";
 import { PageHeader } from "@/platform/ui/page-header";
@@ -214,6 +214,11 @@ export default async function InterviewDetail({ params }: { params: Promise<{ in
             <p className="mt-2 text-xs text-subtle-foreground">
               {DECISION_LABELS[iv.decision as keyof typeof DECISION_LABELS]} · recorded <DateTime value={iv.decidedAt} />
             </p>
+          )}
+          {iv.decision !== "PENDING" && !emailedAcceptance && (
+            <form action={clearDecisionAction.bind(null, interviewId)} className="mt-2">
+              <ConfirmButton label="Clear decision" confirmLabel="Set this back to undecided?" size="sm" />
+            </form>
           )}
           <p className="mt-2 text-xs text-subtle-foreground">Accept creates an acceptance, released from the Decisions page.</p>
         </Card>

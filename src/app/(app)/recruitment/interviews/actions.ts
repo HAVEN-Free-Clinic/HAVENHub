@@ -4,7 +4,7 @@ import { requirePersonSession } from "@/platform/auth/session";
 import { parseZonedInput } from "@/platform/dates";
 import { getDisplayTimeZone } from "@/platform/dates/resolve";
 import { updateInterview, addPanelist, removePanelist, sendInterviewInvite, InterviewError } from "@/modules/recruitment/services/interviews";
-import { decideInterview, type InterviewOutcome } from "@/modules/recruitment/services/interview-decisions";
+import { decideInterview, clearInterviewDecision, type InterviewOutcome } from "@/modules/recruitment/services/interview-decisions";
 import { RecruitmentAuthError, AcceptanceError, revokeAcceptance } from "@/modules/recruitment/services/review";
 import { submitEvaluation } from "@/modules/recruitment/services/evaluations";
 
@@ -65,6 +65,14 @@ export async function decideAction(interviewId: string, formData: FormData) {
     redirect(detail(interviewId, { error: "Invalid outcome." }));
   }
   try { await decideInterview(interviewId, outcome, person.personId, notes); }
+  catch (err) { if (isDomain(err)) redirect(detail(interviewId, { error: (err as Error).message })); throw err; }
+  redirect(detail(interviewId, { saved: "decision" }));
+}
+
+// Undo a decision recorded by mistake: back to undecided, notes kept.
+export async function clearDecisionAction(interviewId: string) {
+  const person = await requirePersonSession();
+  try { await clearInterviewDecision(interviewId, person.personId); }
   catch (err) { if (isDomain(err)) redirect(detail(interviewId, { error: (err as Error).message })); throw err; }
   redirect(detail(interviewId, { saved: "decision" }));
 }

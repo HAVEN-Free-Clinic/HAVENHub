@@ -210,3 +210,63 @@ export async function decideWithoutInterview(
     throw err;
   }
 }
+
+/**
+ * Put a decided interview back to undecided, for a decision recorded by mistake
+ * (for example Accept saved while trying to write a note).
+ *
+ * The same guards as decideInterview: review scope, separation of duties and the
+ * cycle review lock. It refuses once the acceptance was emailed or onboarding
+ * started, since walking back a notified offer is the separate rescind path. A
+ * not-emailed acceptance is removed so Release can't still send it. The
+ * interview's notes are kept.
+ */
+export async function clearInterviewDecision(interviewId: string, actorId: string): Promise<Interview> {
+  const iv = await prisma.interview.findUnique({
+    where: { id: interviewId },
+    include: {
+      application: {
+        select: {
+          status: true,
+          cycleId: true,
+          applicantId: true,
+          applicant: { select: { applicantPersonId: true, emailLower: true, netId: true } },
+        },
+      },
+    },
+  });
+  if (!iv) throw new InterviewError("Interview not found.");
+  if (iv.decision === "PENDING") throw new InterviewError("This interview has no decision to clear.");
+  if (isOwnApplication(iv.application.applicant, await reviewerIdentity(actorId))) {
+    throw new RecruitmentAuthError("You can't decide your own interview.");
+  }
+  await assertMayActOnApplication(iv.application, actorId, "You can't decide your own interview.");
+  const scope = await reviewScope(actorId);
+  if (!(scope.all || scope.departmentCodes.includes(iv.departmentCode))) {
+    throw new RecruitmentAuthError("You can't decide interviews for that department.");
+  }
+  const key = { applicationId_departmentCode: { applicationId: iv.applicationId, departmentCode: iv.departmentCode } };
+  const updated = await prisma.$transaction(async (tx) => {
+    const existing = await tx.acceptance.findUnique({ where: key, include: { contract: { select: { id: true } } } });
+    if (existing?.emailedAt || existing?.contract) {
+      throw new AcceptanceError("This applicant has already been emailed their acceptance or started onboarding. Rescind the acceptance instead.");
+    }
+    if (existing) {
+      // Only while still not emailed, so a concurrent release aborts the clear.
+      const del = await tx.acceptance.deleteMany({ where: { id: existing.id, emailedAt: null } });
+      if (del.count === 0) {
+        throw new AcceptanceError("This applicant has already been emailed their acceptance or started onboarding. Rescind the acceptance instead.");
+      }
+    }
+    const claimed = await tx.interview.updateMany({
+      where: { id: interviewId, decision: iv.decision },
+      data: { decision: "PENDING", decidedById: null, decidedAt: null },
+    });
+    if (claimed.count === 0) {
+      throw new InterviewError("This interview was just decided by someone else. Refresh and try again.");
+    }
+    return tx.interview.findUniqueOrThrow({ where: { id: interviewId } });
+  });
+  await recordAudit({ actorPersonId: actorId, action: "recruitment.interview_clear_decision", entityType: "Interview", entityId: interviewId, before: { decision: iv.decision }, after: { decision: "PENDING" } });
+  return updated;
+}

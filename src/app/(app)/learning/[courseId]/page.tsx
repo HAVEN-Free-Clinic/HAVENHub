@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireModuleAccess } from "@/platform/auth/session";
 import { PageHeader } from "@/platform/ui/page-header";
@@ -9,6 +10,29 @@ import { LearningAuthError, MakeupNotOwedError } from "@/modules/learning/servic
 import { ScormPlayer } from "./ScormPlayer";
 import { VideoCoursePlayer } from "./VideoCoursePlayer";
 import { SetBreadcrumbLeaf } from "@/platform/ui/breadcrumb-context";
+import { buttonClasses } from "@/platform/ui/button";
+import { getActiveTerm } from "@/platform/terms/active-term";
+import { changeRequestHref } from "@/modules/learning/engine/change-request";
+
+/**
+ * Directors get a "Request a change" link on every course they can open, so a
+ * department can ask IT to fix or update its own course (the CLIA tests, say)
+ * without course management access. Volunteers don't see it.
+ */
+async function isActiveDirector(personId: string): Promise<boolean> {
+  const term = await getActiveTerm();
+  if (!term) return false;
+  const n = await prisma.termMembership.count({ where: { personId, termId: term.id, kind: "DIRECTOR", status: "ACTIVE" } });
+  return n > 0;
+}
+
+function RequestChangeLink({ title }: { title: string }) {
+  return (
+    <Link href={changeRequestHref(title)} className={buttonClasses("outline", "md")}>
+      Request a change
+    </Link>
+  );
+}
 
 export default async function LearningCoursePage({
   params,
@@ -20,6 +44,7 @@ export default async function LearningCoursePage({
 
   const kind = (await prisma.course.findUnique({ where: { id: courseId }, select: { kind: true } }))?.kind;
   if (!kind) notFound();
+  const director = await isActiveDirector(person.personId);
 
   if (kind === "VIDEO") {
     let course;
@@ -44,7 +69,11 @@ export default async function LearningCoursePage({
     return (
       <>
         <SetBreadcrumbLeaf label={course.title} />
-        <PageHeader title={course.title} description={course.description ?? undefined} />
+        <PageHeader
+          title={course.title}
+          description={course.description ?? undefined}
+          action={director ? <RequestChangeLink title={course.title} /> : undefined}
+        />
         <div className="mt-6">
           <VideoCoursePlayer course={course} />
         </div>
@@ -63,7 +92,11 @@ export default async function LearningCoursePage({
   return (
     <>
       <SetBreadcrumbLeaf label={course.title} />
-      <PageHeader title={course.title} description={course.description ?? undefined} />
+      <PageHeader
+        title={course.title}
+        description={course.description ?? undefined}
+        action={director ? <RequestChangeLink title={course.title} /> : undefined}
+      />
       <div className="mt-6 space-y-4">
         {course.scos.length > 0 ? (
           <ScormPlayer courseId={course.id} scos={course.scos} />

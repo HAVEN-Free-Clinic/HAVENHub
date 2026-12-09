@@ -189,7 +189,7 @@ describe("excuseInfoSession", () => {
     const missed = await mkApp(cycle.id, "missed");
 
     await excuseInfoSession(excused.id, "  PCAR talked with him and excused him  ", srr.id);
-    const row = await prisma.application.findUniqueOrThrow({ where: { id: excused.id } });
+    const row = await prisma.application.findUniqueOrThrow({ where: { id: excused.id }, include: { applicant: true } });
     expect(row.infoSessionExcuseReason).toBe("PCAR talked with him and excused him");
     expect(row.infoSessionExcusedById).toBe(srr.id);
     expect(row.infoSessionExcusedAt).not.toBeNull();
@@ -205,7 +205,7 @@ describe("excuseInfoSession", () => {
     expect(await prisma.auditLog.count({ where: { action: "recruitment.info_session_excuse", entityId: excused.id } })).toBe(1);
 
     await clearInfoSessionExcuse(excused.id, srr.id);
-    const cleared = await prisma.application.findUniqueOrThrow({ where: { id: excused.id } });
+    const cleared = await prisma.application.findUniqueOrThrow({ where: { id: excused.id }, include: { applicant: true } });
     expect([cleared.infoSessionExcusedAt, cleared.infoSessionExcuseReason, cleared.infoSessionExcusedById]).toEqual([null, null, null]);
     expect((await infoSessionStatuses(cycle.id, [cleared], AFTER)).byApplicationId.get(excused.id)).toBe("FLAGGED");
     expect(await prisma.auditLog.count({ where: { action: "recruitment.info_session_excuse_clear", entityId: excused.id } })).toBe(1);

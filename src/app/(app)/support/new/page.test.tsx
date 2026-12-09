@@ -50,4 +50,29 @@ describe("SubmitPage", () => {
     expect(html).toContain("Ask in Messenger");
     expect(html).not.toContain('name="subject"');
   });
+
+  it("puts a linked message in the form when Intercom is not configured", async () => {
+    const message = "Change to CLIA Competency Test: Urine hCG\n\nQuestion 3: correct answer changed";
+    const html = renderToStaticMarkup(await SubmitPage({ searchParams: Promise.resolve({ message }) }));
+    expect(html).toContain('value="Change to CLIA Competency Test: Urine hCG"');
+    expect(html).toContain("Question 3: correct answer changed");
+  });
+
+  it("shows a linked message and a button that opens the Messenger with it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_INTERCOM_APP_ID", "unyx5lb2");
+    vi.stubEnv("INTERCOM_MESSENGER_SECRET", "messenger-secret");
+    const html = renderToStaticMarkup(
+      await SubmitPage({ searchParams: Promise.resolve({ message: "Please change <b>this</b>" }) })
+    );
+    expect(html).toContain("Open Messenger with this message");
+    // shown as text, never as markup
+    expect(html).toContain("Please change &lt;b&gt;this&lt;/b&gt;");
+    expect(html).not.toContain('name="subject"');
+  });
+
+  it("cuts a very long linked message", async () => {
+    const html = renderToStaticMarkup(await SubmitPage({ searchParams: Promise.resolve({ message: "x".repeat(5000) }) }));
+    expect(html).toContain("x".repeat(4000));
+    expect(html).not.toContain("x".repeat(4001));
+  });
 });

@@ -14,8 +14,26 @@ import { activeTermGroup } from "@/platform/posthog/groups";
 import { ALL_CATEGORIES } from "@/modules/support/filter-options";
 import type { TechRequestCategory } from "@prisma/client";
 
-export default async function SubmitPage() {
+/** Longest prefilled message accepted from a link; anything past it is cut. */
+const MAX_PREFILL = 4000;
+
+/**
+ * A link can open this page with a ready-made request in `?message=` (the CLIA
+ * quiz editor's "Request a change" button does). The text is only placed in the
+ * Messenger composer or the form for the member to review: nothing is sent or
+ * submitted until they do it themselves, so a crafted link can at most suggest
+ * words. React escapes it like any other text on the page.
+ */
+function readPrefill(raw: string | string[] | undefined): string {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return (value ?? "").trim().slice(0, MAX_PREFILL);
+}
+
+export default async function SubmitPage({
+  searchParams,
+}: { searchParams?: Promise<{ message?: string | string[] }> } = {}) {
   await requireModuleAccess("support");
+  const prefill = readPrefill((await searchParams)?.message);
 
   async function submitAction(formData: FormData) {
     "use server";
@@ -89,6 +107,25 @@ export default async function SubmitPage() {
   // Intercom outage, when chat cannot reach anyone at all -- an intake path
   // that only exists inside a third party means no support intake at all
   // during one.
+  if (isIntercomConfigured() && prefill) {
+    return (
+      <>
+        <PageHeader title="Submit a request" description="Your message to IT Support is ready to send." />
+        <div className="mt-8">
+          <Card className="flex flex-col items-start gap-4">
+            <p className="text-sm text-muted-foreground">
+              Click the button to open the Messenger with this message filled in, then press Send. You can change it first.
+            </p>
+            <pre className="w-full whitespace-pre-wrap rounded-lg bg-muted p-3 text-sm font-sans">{prefill}</pre>
+            <AskInMessengerButton variant="primary" prefill={prefill}>
+              Open Messenger with this message
+            </AskInMessengerButton>
+          </Card>
+        </div>
+      </>
+    );
+  }
+
   if (isIntercomConfigured()) {
     return (
       <>
@@ -112,7 +149,11 @@ export default async function SubmitPage() {
         description="Tell IT what you need. You can track it under My requests."
       />
       <div className="mt-8">
-        <SubmitForm action={submitAction} />
+        <SubmitForm
+          action={submitAction}
+          defaultSubject={prefill ? prefill.split("\n")[0].slice(0, 200) : undefined}
+          defaultDescription={prefill || undefined}
+        />
       </div>
     </>
   );

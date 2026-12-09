@@ -188,9 +188,9 @@ describe("excuseInfoSession", () => {
     const excused = await mkApp(cycle.id, "excused");
     const missed = await mkApp(cycle.id, "missed");
 
-    await excuseInfoSession(excused.id, "  PCAR talked with him and excused him  ", srr.id);
+    await excuseInfoSession(excused.id, "  Department excused them from the session  ", srr.id);
     const row = await prisma.application.findUniqueOrThrow({ where: { id: excused.id }, include: { applicant: true } });
-    expect(row.infoSessionExcuseReason).toBe("PCAR talked with him and excused him");
+    expect(row.infoSessionExcuseReason).toBe("Department excused them from the session");
     expect(row.infoSessionExcusedById).toBe(srr.id);
     expect(row.infoSessionExcusedAt).not.toBeNull();
 

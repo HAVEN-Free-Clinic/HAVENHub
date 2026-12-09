@@ -65,11 +65,27 @@ export default async function EditCoursePage({
         // the Learning list, and the player's preview (video-progress.ts)
         // otherwise has no door. Says "Preview" rather than "Open" because
         // nothing a manager does behind this link is recorded.
+        //
+        // A SCORM course previews by opening its entry file straight from the
+        // package route, which already admits learning.manage_courses holders.
+        // Opened on its own the package finds no SCORM API (that lives only on
+        // the player page), so nothing is saved and nobody's progress moves.
+        // A plain anchor rather than Link: the target is a route handler, not
+        // a page, and it opens in a new tab so the editor stays put.
         action={
           isVideo ? (
             <Link href={`/learning/${course.id}`} className={buttonClasses("outline", "md")}>
               Preview course
             </Link>
+          ) : course.scormEntryHref ? (
+            <a
+              href={`/learning/play/${course.id}/${course.scormEntryHref}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClasses("outline", "md")}
+            >
+              Preview course
+            </a>
           ) : undefined
         }
       />

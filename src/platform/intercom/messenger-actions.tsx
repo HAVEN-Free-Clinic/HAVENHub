@@ -33,13 +33,18 @@ export function ContinueConversationButton({
   );
 }
 
-/** Opens a fresh composer -- the primary "ask a question" entry point on /support/new. */
+/**
+ * Opens a fresh composer -- the primary "ask a question" entry point on /support/new.
+ * `prefill` puts text in the composer for the member to review and send; it is
+ * never sent on their behalf.
+ */
 export function AskInMessengerButton({
   children = "Ask in Messenger",
+  prefill = "",
   ...rest
-}: SharedProps & { children?: ReactNode }) {
+}: SharedProps & { children?: ReactNode; prefill?: string }) {
   return (
-    <Button type="button" onClick={() => showNewMessage("")} {...rest}>
+    <Button type="button" onClick={() => showNewMessage(prefill)} {...rest}>
       {children}
     </Button>
   );

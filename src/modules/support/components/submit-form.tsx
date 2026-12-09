@@ -23,9 +23,12 @@ const DEFAULT_CATEGORY: TechRequestCategory = "GENERAL_IT";
 
 type SubmitFormProps = {
   action: (formData: FormData) => Promise<void>;
+  /** Starting text from a link that opened this page with a ready-made request. */
+  defaultSubject?: string;
+  defaultDescription?: string;
 };
 
-export function SubmitForm({ action }: SubmitFormProps) {
+export function SubmitForm({ action, defaultSubject, defaultDescription }: SubmitFormProps) {
   return (
     <form action={action}>
       <Card className="space-y-6">
@@ -40,15 +43,16 @@ export function SubmitForm({ action }: SubmitFormProps) {
         </Field>
 
         <Field label="Subject" required>
-          <Input name="subject" placeholder="Short summary of the issue" required maxLength={200} />
+          <Input name="subject" placeholder="Short summary of the issue" required maxLength={200} defaultValue={defaultSubject} />
         </Field>
 
         <Field label="Description" required>
           <Textarea
             name="description"
-            rows={5}
+            rows={defaultDescription ? 12 : 5}
             placeholder="What's going on? Include any error messages or steps to reproduce."
             required
+            defaultValue={defaultDescription}
           />
         </Field>
 

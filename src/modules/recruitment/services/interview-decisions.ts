@@ -6,7 +6,7 @@ import { InterviewError } from "./interviews";
 import { assertMayActOnApplication } from "./review-lock";
 import { reviewerIdentity } from "./own-application";
 import { isOwnApplication } from "../engine/own-application";
-import { directorDepartments, isInterviewUnderWay } from "../engine/interview-mode";
+import { ACTIVE_DIRECTOR_OFFERS, directorDepartments, isInterviewUnderWay } from "../engine/interview-mode";
 
 export type InterviewOutcome = "ACCEPT" | "REJECT" | "WAITLIST";
 
@@ -151,7 +151,7 @@ export async function decideWithoutInterview(
       applicantId: true,
       departmentChoices: true,
       renewalDepartment: true,
-      directorDepartmentOffers: { select: { departmentCode: true, revokedAt: true } },
+      directorDepartmentOffers: ACTIVE_DIRECTOR_OFFERS,
       cycle: { select: { track: true, departments: true } },
       applicant: { select: { applicantPersonId: true, netId: true, emailLower: true } },
     },

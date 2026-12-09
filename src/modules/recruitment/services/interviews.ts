@@ -12,7 +12,7 @@ import {
   visibleApplicationWhere,
 } from "./review-lock";
 import { renderCycleEmail } from "../email/render";
-import { directorDepartments } from "../engine/interview-mode";
+import { ACTIVE_DIRECTOR_OFFERS, directorDepartments } from "../engine/interview-mode";
 import { renderEmail } from "@/platform/email/templates/renderEmail";
 import { notify, type NotifyInput } from "@/platform/notifications/notify";
 import { getSetting } from "@/platform/settings/service";
@@ -44,7 +44,7 @@ async function assertCanManage(
 export async function createInterview(applicationId: string, departmentCode: string, createdById: string): Promise<Interview> {
   const app = await prisma.application.findUnique({
     where: { id: applicationId },
-    include: { cycle: true, directorDepartmentOffers: { select: { departmentCode: true, revokedAt: true } } },
+    include: { cycle: true, directorDepartmentOffers: ACTIVE_DIRECTOR_OFFERS },
   });
   if (!app) throw new InterviewError("Application not found.");
   // A DRAFT application is not a real submission, so it must not be

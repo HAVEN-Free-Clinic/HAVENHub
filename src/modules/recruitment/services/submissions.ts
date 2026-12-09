@@ -687,8 +687,13 @@ export async function getApplication(id: string) {
       // canViewApplication reads approved dual appointments, and every caller of
       // this loader checks view access with it.
       dualAppointments: { select: { departmentCode: true, status: true } },
-      // So does a recruitment lead's offer on a director cycle.
-      directorDepartmentOffers: { select: { departmentCode: true, revokedAt: true } },
+      // So does a recruitment lead's standing offer on a director cycle, which
+      // the detail page also shows with its reason.
+      directorDepartmentOffers: {
+        where: { revokedAt: null },
+        select: { id: true, departmentCode: true, reason: true, offeredAt: true, offeredBy: { select: { name: true } } },
+        orderBy: { offeredAt: "asc" },
+      },
       cycle: {
         include: {
           term: { select: { clinicDates: true } },

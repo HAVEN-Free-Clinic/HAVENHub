@@ -31,8 +31,7 @@ export type DepartmentedApplicant = {
 /** The department codes a row answers for. */
 export function applicantDepartments(a: DepartmentedApplicant): string[] {
   if (a.routedDepartmentCode) return [a.routedDepartmentCode];
-  const offered = (a.directorDepartmentOffers ?? []).filter((o) => o.revokedAt == null).map((o) => o.departmentCode);
-  return [...new Set([...a.departmentChoices, ...offered])];
+  return [...new Set([...a.departmentChoices, ...(a.directorDepartmentOffers ?? []).map((o) => o.departmentCode)])];
 }
 
 /**

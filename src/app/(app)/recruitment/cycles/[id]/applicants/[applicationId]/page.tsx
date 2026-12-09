@@ -14,7 +14,6 @@ import { CycleLockedNotice } from "@/modules/recruitment/components/cycle-locked
 import { can } from "@/platform/rbac/engine";
 import { scheduleInterviewAction, decideWithoutInterviewAction, committeeScoreAction, routeAction, decideRoutedAction, reopenDecisionAction, rescindAcceptanceAction, reopenWithdrawnAction, excuseApplicantAbsenceAction, clearApplicantExcuseAction, excuseInfoSessionAction, clearInfoSessionExcuseAction, assessApplicantLanguageAction, requestDualAppointmentFromApplicantAction, decideDualAppointmentFromApplicantAction, offerDirectorDepartmentAction, revokeDirectorOfferAction } from "../actions";
 import { listDualAppointments, type DualAppointmentRow } from "@/modules/recruitment/services/dual-appointments";
-import { listDirectorDepartmentOffers } from "@/modules/recruitment/services/director-offers";
 import { MAX_APPOINTED_DEPARTMENTS } from "@/modules/recruitment/engine/dual-appointments";
 import { getApplicantAbsenceExcuse } from "@/modules/recruitment/services/training";
 import { languagesToAssessBeforeAcceptance, priorLanguageVerdicts } from "@/platform/languages";
@@ -101,9 +100,10 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
   // Past the access check, so this logs a permitted view. Repeats by the same
   // person inside ten minutes (every action on this page re-renders it) count once.
   await recordApplicationView(person.personId, applicationId);
+  const reviewingDepartments = directorDepartments(app);
   const eligible = seeAll
     ? app.cycle.departments
-    : app.cycle.departments.filter((d) => scope.departmentCodes.includes(d) && directorDepartments(app).includes(d));
+    : app.cycle.departments.filter((d) => scope.departmentCodes.includes(d) && reviewingDepartments.includes(d));
   // Do-not-rehire, when this applicant is a known past member. Advisory: it is
   // rendered for the reviewer to weigh, and deliberately does not gate, filter,
   // or hide anything on this page. Resolved on the account link, or on the
@@ -274,14 +274,11 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
   // another's director. The same goes for an offer and its reason: another
   // department's director does not see that the lead sent this applicant on.
   const interviewByDept = new Map(existingInterviews.map((iv) => [iv.departmentCode, iv]));
-  const offers = app.cycle.track === "DIRECTOR" ? await listDirectorDepartmentOffers(applicationId) : [];
-  const offerByDept = new Map(offers.map((o) => [o.departmentCode, o]));
+  const offerByDept = new Map(app.directorDepartmentOffers.map((o) => [o.departmentCode, o]));
   const directorDeptRows = app.cycle.track === "DIRECTOR"
     ? [...new Set([
         ...rankedDirectorDepartments(app, app.cycle.departments),
-        ...offers
-          .map((o) => o.departmentCode)
-          .filter((d) => app.cycle.departments.includes(d) && (seeAll || scope.departmentCodes.includes(d))),
+        ...[...offerByDept.keys()].filter((d) => app.cycle.departments.includes(d) && (seeAll || scope.departmentCodes.includes(d))),
         ...interviewByDept.keys(),
       ])].map((code) => {
         const iv = interviewByDept.get(code) ?? null;
@@ -302,7 +299,7 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
   const offerChoices =
     app.cycle.track === "DIRECTOR" && scope.all && !ownApplication && app.status === "SUBMITTED"
       && (app.cycle.status === "OPEN" || app.cycle.status === "CLOSED")
-      ? app.cycle.departments.filter((d) => !directorDepartments(app).includes(d))
+      ? app.cycle.departments.filter((d) => !reviewingDepartments.includes(d))
       : [];
   // Info-session attendance (engine/info-session.ts). A flag for the reviewer,
   // never a decision: nothing on this page acts on it.
@@ -720,7 +717,7 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
                       {row.showOutcome && row.offer && (
                         <div className="space-y-1">
                           <p className="text-xs text-subtle-foreground">
-                            <Badge>Offered</Badge> Not ranked by the applicant. Offered by {row.offer.offeredByName} ·{" "}
+                            <Badge>Offered</Badge> Not ranked by the applicant. Offered by {row.offer.offeredBy.name} ·{" "}
                             <DateTime value={row.offer.offeredAt} />
                           </p>
                           <p className="whitespace-pre-line text-foreground-soft">&ldquo;{row.offer.reason}&rdquo;</p>

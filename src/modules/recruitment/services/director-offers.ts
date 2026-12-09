@@ -1,8 +1,10 @@
 import { prisma } from "@/platform/db";
 import { can } from "@/platform/rbac/engine";
 import { recordAudit } from "@/platform/audit";
-import { rankedDirectorDepartments } from "../engine/interview-mode";
+import { ACTIVE_DIRECTOR_OFFERS, rankedDirectorDepartments } from "../engine/interview-mode";
+import { isOwnApplication } from "../engine/own-application";
 import { RecruitmentAuthError } from "./errors";
+import { reviewerIdentity } from "./own-application";
 import { assertMayActOnApplication } from "./review-lock";
 
 /**
@@ -28,17 +30,9 @@ export class DirectorOfferError extends Error {
   }
 }
 
-export const DIRECTOR_OFFER_PERMISSION = "recruitment.review_all";
+const DIRECTOR_OFFER_PERMISSION = "recruitment.review_all";
 
 const REASON_MAX = 500;
-
-export type DirectorOfferRow = {
-  id: string;
-  departmentCode: string;
-  reason: string;
-  offeredByName: string;
-  offeredAt: Date;
-};
 
 async function assertLead(actorId: string, verb: string): Promise<void> {
   if (!(await can(actorId, DIRECTOR_OFFER_PERMISSION))) {
@@ -69,13 +63,13 @@ export async function offerDirectorDepartment(
       departmentChoices: true,
       renewalDepartment: true,
       cycle: { select: { track: true, status: true, departments: true } },
-      applicant: { select: { applicantPersonId: true } },
-      directorDepartmentOffers: { select: { departmentCode: true, revokedAt: true } },
+      applicant: { select: { applicantPersonId: true, netId: true, emailLower: true } },
+      directorDepartmentOffers: ACTIVE_DIRECTOR_OFFERS,
     },
   });
   if (!app || (input.cycleId && app.cycleId !== input.cycleId)) throw new DirectorOfferError("Application not found.");
   await assertMayActOnApplication(app, actorId);
-  if (app.applicant.applicantPersonId === actorId) {
+  if (isOwnApplication(app.applicant, await reviewerIdentity(actorId))) {
     throw new RecruitmentAuthError("You can't offer your own application to a department.");
   }
   if (app.status !== "SUBMITTED") throw new DirectorOfferError("This application is no longer active.");
@@ -89,7 +83,7 @@ export async function offerDirectorDepartment(
   if (rankedDirectorDepartments(app, app.cycle.departments).includes(departmentCode)) {
     throw new DirectorOfferError(`This applicant already ranked ${departmentCode}.`);
   }
-  if (app.directorDepartmentOffers.some((o) => o.departmentCode === departmentCode && o.revokedAt == null)) {
+  if (app.directorDepartmentOffers.some((o) => o.departmentCode === departmentCode)) {
     throw new DirectorOfferError(`This applicant is already offered to ${departmentCode}.`);
   }
   if (!reason) throw new DirectorOfferError(`Say why ${departmentCode} might fit. Its directors read it.`);
@@ -122,7 +116,7 @@ export async function revokeDirectorDepartmentOffer(
   actorId: string,
   offerId: string,
   opts: { applicationId?: string } = {},
-): Promise<{ applicationId: string; departmentCode: string }> {
+): Promise<{ departmentCode: string }> {
   await assertLead(actorId, "revoke");
   const offer = await prisma.directorDepartmentOffer.findUnique({
     where: { id: offerId },
@@ -130,7 +124,6 @@ export async function revokeDirectorDepartmentOffer(
       id: true,
       applicationId: true,
       departmentCode: true,
-      revokedAt: true,
       application: { select: { cycleId: true, applicantId: true } },
     },
   });
@@ -138,7 +131,6 @@ export async function revokeDirectorDepartmentOffer(
     throw new DirectorOfferError("That offer no longer exists.");
   }
   await assertMayActOnApplication(offer.application, actorId);
-  if (offer.revokedAt) throw new DirectorOfferError("That offer was already revoked.");
   const interview = await prisma.interview.findUnique({
     where: { applicationId_departmentCode: { applicationId: offer.applicationId, departmentCode: offer.departmentCode } },
     select: { id: true },
@@ -158,21 +150,5 @@ export async function revokeDirectorDepartmentOffer(
     entityId: offer.id,
     before: { applicationId: offer.applicationId, departmentCode: offer.departmentCode },
   });
-  return { applicationId: offer.applicationId, departmentCode: offer.departmentCode };
-}
-
-/** The standing offers on one application, oldest first, for the detail page. */
-export async function listDirectorDepartmentOffers(applicationId: string): Promise<DirectorOfferRow[]> {
-  const rows = await prisma.directorDepartmentOffer.findMany({
-    where: { applicationId, revokedAt: null },
-    select: { id: true, departmentCode: true, reason: true, offeredAt: true, offeredBy: { select: { name: true } } },
-    orderBy: { offeredAt: "asc" },
-  });
-  return rows.map((r) => ({
-    id: r.id,
-    departmentCode: r.departmentCode,
-    reason: r.reason,
-    offeredByName: r.offeredBy.name,
-    offeredAt: r.offeredAt,
-  }));
+  return { departmentCode: offer.departmentCode };
 }

@@ -504,7 +504,7 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
                         offered by a lead (services/director-offers.ts). Shown to
                         that department and to leads, like on the detail page. */}
                     {a.directorDepartmentOffers
-                      .filter((o) => o.revokedAt == null && (scope.all || myDepartments.has(o.departmentCode)))
+                      .filter((o) => scope.all || myDepartments.has(o.departmentCode))
                       .map((o) => (
                         <Badge key={o.departmentCode} title={`Offered to ${o.departmentCode} by a recruitment lead`}>
                           Offered: {o.departmentCode}

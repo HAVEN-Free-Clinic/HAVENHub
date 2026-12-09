@@ -4,7 +4,7 @@ import { prisma } from "@/platform/db";
 import { invitedEmailsFor } from "./invites";
 import { reviewerIdentity } from "./own-application";
 import { isOwnApplication } from "../engine/own-application";
-import { directorDepartments, type DirectorOfferRef } from "../engine/interview-mode";
+import { ACTIVE_DIRECTOR_OFFERS, directorDepartments, type DirectorOfferRef } from "../engine/interview-mode";
 import { can } from "@/platform/rbac/engine";
 import { manageableDepartmentIds } from "@/platform/departments";
 import { recordAudit } from "@/platform/audit";
@@ -51,9 +51,9 @@ export type ViewableApplication = {
    *  directors too. Optional so a caller holding a bare Application row still
    *  type-checks; such a caller simply does not grant that access. */
   dualAppointments?: { departmentCode: string; status: string }[];
-  /** Director track: a recruitment lead's offer opens the application to a
-   *  department the applicant did not rank. Optional for the same reason as
-   *  dualAppointments above. */
+  /** Director track: what directorDepartments reads besides the ranked list.
+   *  A standing offer opens the application to a department the applicant did
+   *  not rank. Optional for the same reason as dualAppointments above. */
   renewalDepartment?: string | null;
   directorDepartmentOffers?: DirectorOfferRef[];
 };
@@ -247,7 +247,7 @@ export async function listApplicantsForReview(cycleId: string, viewerId: string)
         applicant: { select: { firstName: true, lastName: true, email: true, emailLower: true, netId: true, applicantPersonId: true } },
         acceptances: true,
         dualAppointments: { select: { departmentCode: true, status: true } },
-        directorDepartmentOffers: { select: { departmentCode: true, revokedAt: true } },
+        directorDepartmentOffers: ACTIVE_DIRECTOR_OFFERS,
         committeeScores: { select: { score: true, scorerId: true } },
         interviews: { select: { decision: true } },
       },

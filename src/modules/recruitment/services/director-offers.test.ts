@@ -5,12 +5,7 @@ import { RecruitmentAuthError, canViewerOpenApplication, listApplicantsForReview
 import { getApplication } from "./submissions";
 import { InterviewError, createInterview } from "./interviews";
 import { decideWithoutInterview } from "./interview-decisions";
-import {
-  DirectorOfferError,
-  listDirectorDepartmentOffers,
-  offerDirectorDepartment,
-  revokeDirectorDepartmentOffer,
-} from "./director-offers";
+import { DirectorOfferError, offerDirectorDepartment, revokeDirectorDepartmentOffer } from "./director-offers";
 
 /**
  * A director-track applicant ranked SRHD only. A lead offers them to FIN, which
@@ -90,8 +85,8 @@ describe("offering a director-track applicant to a department they did not rank"
     expect(after.departmentChoices).toEqual(["SRHD"]);
     const audit = await prisma.auditLog.findFirst({ where: { action: "recruitment.director_offer_added", entityId: id } });
     expect(audit?.actorPersonId).toBe(s.lead.id);
-    expect(await listDirectorDepartmentOffers(s.app.id)).toMatchObject([
-      { departmentCode: "FIN", reason: "Strong budgeting background.", offeredByName: "Lee Lead" },
+    expect((await getApplication(s.app.id))!.directorDepartmentOffers).toMatchObject([
+      { departmentCode: "FIN", reason: "Strong budgeting background.", offeredBy: { name: "Lee Lead" } },
     ]);
   });
 
@@ -126,7 +121,7 @@ describe("revoking an offer", () => {
 
     expect(await finSees(s)).toEqual({ list: [], cycles: [], detail: false });
     await expect(createInterview(s.app.id, "FIN", s.finDirector.id)).rejects.toThrow(RecruitmentAuthError);
-    expect(await listDirectorDepartmentOffers(s.app.id)).toEqual([]);
+    expect((await getApplication(s.app.id))!.directorDepartmentOffers).toEqual([]);
 
     const again = await offer(s.lead.id, s.app.id, "FIN", "Second look.");
     expect(again.id).toBe(id);

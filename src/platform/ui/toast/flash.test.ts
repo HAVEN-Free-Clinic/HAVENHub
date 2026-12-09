@@ -803,6 +803,18 @@ describe("classifyFlashParams", () => {
   });
 
   it.each([
+    ["info-excused", "Excused from the info session."],
+    ["info-excuse-cleared", "Info session excuse cleared."],
+  ])("claims saved=%s on the applicant detail page", (value, message) => {
+    const result = classifyFlashParams(
+      paramsOf({ saved: value }),
+      "/recruitment/cycles/abc123/applicants/xyz789",
+    );
+    expect(result.toasts).toEqual([{ tone: "success", message }]);
+    expect(result.stripParams).toEqual(["saved"]);
+  });
+
+  it.each([
     ["excused", "Absence excused."],
     ["excuse-cleared", "Excuse cleared."],
   ])("claims saved=%s on the applicant detail page too", (value, message) => {

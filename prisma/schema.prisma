@@ -2959,6 +2959,14 @@ model Application {
   /// cleared when the lead routes the application to a different department.
   dualFallbackAt                 DateTime?
   dualFallbackFromDepartmentCode String?
+  /// Excused from the info session requirement by the recruitment lead, for an
+  /// applicant a department or the lead let skip every session. An excused
+  /// application is never flagged and the flagged bulk reject passes it by.
+  /// The three fields are set together and cleared together; the audit log keeps
+  /// the history under recruitment.info_session_excuse(_clear).
+  infoSessionExcusedAt           DateTime?
+  infoSessionExcuseReason        String?
+  infoSessionExcusedById         String?
   // The routed department's decision on a VOLUNTEER application (no interview).
   // Director-track decisions live on Interview.decision instead.
   decision                       InterviewDecision @default(PENDING)

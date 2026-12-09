@@ -4,7 +4,7 @@ import { prisma } from "@/platform/db";
 import { AcceptanceError, RecruitmentAuthError } from "./review";
 import { createInterview, updateInterview } from "./interviews";
 import { decideWithoutInterview } from "./interview-decisions";
-import { flaggedNoInfoSessionSummary, infoSessionStatuses, rejectFlaggedNoInfoSession } from "./info-session-flags";
+import { clearInfoSessionExcuse, excuseInfoSession, flaggedNoInfoSessionSummary, infoSessionStatuses, rejectFlaggedNoInfoSession } from "./info-session-flags";
 
 const BEFORE = new Date("2026-10-05T12:00:00Z");
 const AFTER = new Date("2026-10-20T12:00:00Z");
@@ -179,5 +179,49 @@ describe("rejectFlaggedNoInfoSession", () => {
     const res = await rejectFlaggedNoInfoSession(cycle.id, srr.id, { now: AFTER, where: { id: { not: keep.id } } });
     expect(res.rejected).toBe(1);
     expect(await prisma.interview.count({ where: { applicationId: keep.id } })).toBe(0);
+  });
+});
+
+describe("excuseInfoSession", () => {
+  it("unflags the application, keeps the bulk reject off it, and can be cleared", async () => {
+    const { srr, cycle } = await seed();
+    const excused = await mkApp(cycle.id, "excused");
+    const missed = await mkApp(cycle.id, "missed");
+
+    await excuseInfoSession(excused.id, "  PCAR talked with him and excused him  ", srr.id);
+    const row = await prisma.application.findUniqueOrThrow({ where: { id: excused.id } });
+    expect(row.infoSessionExcuseReason).toBe("PCAR talked with him and excused him");
+    expect(row.infoSessionExcusedById).toBe(srr.id);
+    expect(row.infoSessionExcusedAt).not.toBeNull();
+
+    const statuses = await infoSessionStatuses(cycle.id, [row, missed], AFTER);
+    expect(statuses.byApplicationId.get(excused.id)).toBe("EXCUSED");
+    expect(statuses.byApplicationId.get(missed.id)).toBe("FLAGGED");
+    expect(await flaggedNoInfoSessionSummary(cycle.id, srr.id, AFTER)).toMatchObject({ flagged: 1, rejectable: 1 });
+
+    const res = await rejectFlaggedNoInfoSession(cycle.id, srr.id, { now: AFTER });
+    expect(res.rejected).toBe(1);
+    expect(await prisma.interview.count({ where: { applicationId: excused.id } })).toBe(0);
+    expect(await prisma.auditLog.count({ where: { action: "recruitment.info_session_excuse", entityId: excused.id } })).toBe(1);
+
+    await clearInfoSessionExcuse(excused.id, srr.id);
+    const cleared = await prisma.application.findUniqueOrThrow({ where: { id: excused.id } });
+    expect([cleared.infoSessionExcusedAt, cleared.infoSessionExcuseReason, cleared.infoSessionExcusedById]).toEqual([null, null, null]);
+    expect((await infoSessionStatuses(cycle.id, [cleared], AFTER)).byApplicationId.get(excused.id)).toBe("FLAGGED");
+    expect(await prisma.auditLog.count({ where: { action: "recruitment.info_session_excuse_clear", entityId: excused.id } })).toBe(1);
+    await expect(clearInfoSessionExcuse(excused.id, srr.id)).rejects.toBeInstanceOf(AcceptanceError);
+  });
+
+  it("is review_all only, needs a reason, and refuses the actor's own application", async () => {
+    const { srr, plain, cycle } = await seed();
+    const app = await mkApp(cycle.id, "ada");
+    await expect(excuseInfoSession(app.id, "excused", plain.id)).rejects.toBeInstanceOf(RecruitmentAuthError);
+    await expect(excuseInfoSession(app.id, "   ", srr.id)).rejects.toBeInstanceOf(AcceptanceError);
+    await expect(excuseInfoSession(app.id, "x".repeat(501), srr.id)).rejects.toBeInstanceOf(AcceptanceError);
+    await expect(clearInfoSessionExcuse(app.id, plain.id)).rejects.toBeInstanceOf(RecruitmentAuthError);
+
+    const own = await mkApp(cycle.id, "self", { personId: srr.id });
+    await expect(excuseInfoSession(own.id, "excused", srr.id)).rejects.toBeInstanceOf(RecruitmentAuthError);
+    expect((await prisma.application.findUniqueOrThrow({ where: { id: app.id } })).infoSessionExcusedAt).toBeNull();
   });
 });

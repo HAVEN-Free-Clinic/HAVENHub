@@ -8,7 +8,7 @@ import { decideWithoutInterview } from "./interview-decisions";
 import { rankedDirectorDepartments } from "../engine/interview-mode";
 import { isOwnApplication } from "../engine/own-application";
 import { reviewerIdentity } from "./own-application";
-import { assertCycleClear } from "./review-lock";
+import { assertCycleClear, assertMayActOnApplication } from "./review-lock";
 import {
   attendedInfoSession,
   infoSessionPhase,
@@ -64,6 +64,9 @@ type FlagInput = {
   id: string;
   applicantType: ApplicantType;
   applicant: { applicantPersonId: string | null; emailLower: string };
+  /** Set when the lead excused this application from the requirement. Optional
+   *  so a caller holding a narrower row reads it as not excused. */
+  infoSessionExcusedAt?: Date | null;
 };
 
 /** Every given application's info-session status in two queries, for a roster
@@ -76,7 +79,12 @@ export async function infoSessionStatuses(
   const { phase, lastEndsAt, attendance } = await cycleInfoSessions(cycleId, now);
   const byApplicationId = new Map<string, InfoSessionStatus>();
   for (const a of apps) {
-    const status = infoSessionStatus({ phase, attended: attendedInfoSession(a.applicant, attendance), applicantType: a.applicantType });
+    const status = infoSessionStatus({
+      phase,
+      attended: attendedInfoSession(a.applicant, attendance),
+      applicantType: a.applicantType,
+      excused: a.infoSessionExcusedAt != null,
+    });
     if (status) byApplicationId.set(a.id, status);
   }
   return { phase, lastEndsAt, byApplicationId };
@@ -105,14 +113,23 @@ async function loadFlagged(cycleId: string, now: Date, extra?: Prisma.Applicatio
       applicantType: true,
       departmentChoices: true,
       renewalDepartment: true,
+      infoSessionExcusedAt: true,
       applicant: { select: { firstName: true, lastName: true, applicantPersonId: true, emailLower: true, netId: true } },
       acceptances: { select: { departmentCode: true } },
       interviews: { select: { departmentCode: true, decision: true } },
     },
     orderBy: { createdAt: "asc" },
   });
+  // An excused application is not flagged, so the count and the bulk reject
+  // both pass it by.
   const flagged = apps.filter(
-    (a) => infoSessionStatus({ phase, attended: attendedInfoSession(a.applicant, attendance), applicantType: a.applicantType }) === "FLAGGED",
+    (a) =>
+      infoSessionStatus({
+        phase,
+        attended: attendedInfoSession(a.applicant, attendance),
+        applicantType: a.applicantType,
+        excused: a.infoSessionExcusedAt != null,
+      }) === "FLAGGED",
   );
   return { cycle, phase, lastEndsAt, flagged };
 }
@@ -231,4 +248,68 @@ export async function rejectFlaggedNoInfoSession(
     after: { rejected, skipped: skipped.length },
   });
   return { rejected, skipped };
+}
+
+const EXCUSE_REASON_MAX = 500;
+
+/**
+ * Excuse one application from the info session requirement: a department or the
+ * lead let the applicant skip every session. The application then reads as
+ * EXCUSED, so it carries no flag and the bulk reject above passes it by.
+ *
+ * review_all only, the same people who run the bulk reject, and never on the
+ * actor's own application. A reason is required and kept on the application;
+ * the audit log keeps the history. Excusing again replaces the reason.
+ */
+export async function excuseInfoSession(applicationId: string, reason: string, actorId: string): Promise<void> {
+  if (!(await can(actorId, "recruitment.review_all"))) {
+    throw new RecruitmentAuthError("Only SRR can excuse an applicant from the info session.");
+  }
+  const why = reason.trim();
+  if (!why) throw new AcceptanceError("Give a reason for the excuse.");
+  if (why.length > EXCUSE_REASON_MAX) throw new AcceptanceError(`Keep the reason under ${EXCUSE_REASON_MAX} characters.`);
+  const app = await prisma.application.findUnique({
+    where: { id: applicationId },
+    select: { id: true, cycleId: true, applicantId: true, infoSessionExcuseReason: true },
+  });
+  if (!app) throw new AcceptanceError("Application not found.");
+  await assertMayActOnApplication(app, actorId);
+  await prisma.application.update({
+    where: { id: applicationId },
+    data: { infoSessionExcusedAt: new Date(), infoSessionExcuseReason: why, infoSessionExcusedById: actorId },
+  });
+  await recordAudit({
+    actorPersonId: actorId,
+    action: "recruitment.info_session_excuse",
+    entityType: "Application",
+    entityId: applicationId,
+    before: app.infoSessionExcuseReason ? { reason: app.infoSessionExcuseReason } : undefined,
+    after: { reason: why },
+  });
+}
+
+/** Undo excuseInfoSession. The application is flagged again if it still has no
+ *  check-in once the last session has ended. */
+export async function clearInfoSessionExcuse(applicationId: string, actorId: string): Promise<void> {
+  if (!(await can(actorId, "recruitment.review_all"))) {
+    throw new RecruitmentAuthError("Only SRR can clear an info session excuse.");
+  }
+  const app = await prisma.application.findUnique({
+    where: { id: applicationId },
+    select: { id: true, cycleId: true, applicantId: true, infoSessionExcusedAt: true, infoSessionExcuseReason: true },
+  });
+  if (!app) throw new AcceptanceError("Application not found.");
+  await assertMayActOnApplication(app, actorId);
+  if (!app.infoSessionExcusedAt) throw new AcceptanceError("That excuse was already cleared.");
+  await prisma.application.update({
+    where: { id: applicationId },
+    data: { infoSessionExcusedAt: null, infoSessionExcuseReason: null, infoSessionExcusedById: null },
+  });
+  await recordAudit({
+    actorPersonId: actorId,
+    action: "recruitment.info_session_excuse_clear",
+    entityType: "Application",
+    entityId: applicationId,
+    before: { reason: app.infoSessionExcuseReason },
+  });
 }

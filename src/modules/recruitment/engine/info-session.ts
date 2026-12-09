@@ -27,7 +27,7 @@ export const INFO_SESSION_DEFAULT_LENGTH_MS = 60 * 60 * 1000;
 /** NONE: the cycle has no info sessions, so there is nothing to flag. */
 export type InfoSessionPhase = "NONE" | "UPCOMING" | "ENDED";
 
-export type InfoSessionStatus = "ATTENDED" | "NOT_YET" | "FLAGGED" | "EXEMPT";
+export type InfoSessionStatus = "ATTENDED" | "EXCUSED" | "NOT_YET" | "FLAGGED" | "EXEMPT";
 
 /** When an event is over: its end time, or an hour after it starts. */
 export function infoSessionEndsAt(event: { startsAt: Date; endsAt: Date | null }): Date {
@@ -81,17 +81,23 @@ export function infoSessionStatus(input: {
   phase: InfoSessionPhase;
   attended: boolean;
   applicantType: ApplicantType;
+  /** The recruitment lead excused this application from the requirement
+   *  (Application.infoSessionExcusedAt). Optional so an older caller reads as
+   *  not excused. */
+  excused?: boolean;
 }): InfoSessionStatus | null {
   if (input.phase === "NONE") return null;
   if (input.attended) return "ATTENDED";
+  if (input.excused) return "EXCUSED";
   if (INFO_SESSION_EXEMPT_APPLICANT_TYPES.includes(input.applicantType)) return "EXEMPT";
   return input.phase === "ENDED" ? "FLAGGED" : "NOT_YET";
 }
 
-/** How each status reads on a badge. Attended and exempt rows get no badge:
- *  the flag is the signal, and a column of green ticks would bury it. */
+/** How each status reads on a badge. Attended, excused and exempt rows get no
+ *  badge: the flag is the signal, and a column of green ticks would bury it. */
 export const INFO_SESSION_BADGE: Record<InfoSessionStatus, { label: string; tone: "default" | "critical" } | null> = {
   ATTENDED: null,
+  EXCUSED: null,
   EXEMPT: null,
   NOT_YET: { label: "No info session yet", tone: "default" },
   FLAGGED: { label: "No info session attended: flagged for rejection", tone: "critical" },

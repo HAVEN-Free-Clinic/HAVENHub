@@ -6,17 +6,25 @@ const CFG = window.QUIZ_CONFIG;
 // ---------------------------------------------------------------------------
 // SCORM 1.2 connection (the Hub provides window.API in the parent frame)
 // ---------------------------------------------------------------------------
-const scorm = (() => {
-  let api = null;
+// The Hub's player sets window.API up as its page starts. On a reopen the
+// quiz can load first, so the connection is looked up again on every call
+// and boot() below waits briefly for it before reading saved progress.
+function findApi() {
   for (let w = window, i = 0; w && i < 10; i++) {
-    try { if (w.API) { api = w.API; break; } } catch { /* a frame from another site: keep looking */ }
+    try { if (w.API) return w.API; } catch { /* a frame from another site: keep looking */ }
     if (w.parent === w) break;
     w = w.parent;
   }
-  if (!api && window.opener) { try { api = window.opener.API || null; } catch { /* opener from another site */ } }
-  const call = (fn, ...a) => { try { return api ? api[fn](...a) : ""; } catch { return ""; } };
+  try { return (window.opener && window.opener.API) || null; } catch { return null; }
+}
+const scorm = (() => {
+  let api = null;
+  const call = (fn, ...a) => {
+    if (!api) api = findApi();
+    try { return api ? api[fn](...a) : ""; } catch { return ""; }
+  };
   return {
-    connected: !!api,
+    connected: () => { if (!api) api = findApi(); return !!api; },
     init: () => call("LMSInitialize", ""),
     get: (k) => call("LMSGetValue", k),
     set: (k, v) => call("LMSSetValue", k, String(v)),
@@ -28,19 +36,23 @@ const scorm = (() => {
 // ---------------------------------------------------------------------------
 // Saved state (history answers and attempts live in suspend_data)
 // ---------------------------------------------------------------------------
-scorm.init();
-let saved = {};
-try { saved = JSON.parse(scorm.get("cmi.suspend_data") || "{}") || {}; } catch { saved = {}; }
-const state = {
-  step: window.QUIZ_START_STEP || 0,
-  history: saved.history || {},
-  attempts: saved.attempts || 0,
-  lastScore: saved.lastScore ?? null,
-  passed: ["passed", "completed"].includes(scorm.get("cmi.core.lesson_status") || "") || !!saved.passed,
-  answers: {},
-  wrong: [],
-};
-if (!state.passed && !scorm.get("cmi.core.lesson_status")) scorm.set("cmi.core.lesson_status", "incomplete");
+let state = null;
+function loadState() {
+  scorm.init();
+  let saved = {};
+  try { saved = JSON.parse(scorm.get("cmi.suspend_data") || "{}") || {}; } catch { saved = {}; }
+  state = {
+    step: window.QUIZ_START_STEP || 0,
+    history: saved.history || {},
+    attempts: saved.attempts || 0,
+    lastScore: saved.lastScore ?? null,
+    passed: ["passed", "completed"].includes(scorm.get("cmi.core.lesson_status") || "") || !!saved.passed,
+    answers: {},
+    wrong: [],
+  };
+  const status = scorm.get("cmi.core.lesson_status");
+  if (!state.passed && (!status || status === "not attempted")) scorm.set("cmi.core.lesson_status", "incomplete");
+}
 
 function save() {
   scorm.set("cmi.suspend_data", JSON.stringify({ history: state.history, attempts: state.attempts, lastScore: state.lastScore, passed: state.passed }));
@@ -208,5 +220,15 @@ function renderResult() {
   };
 }
 
-window.addEventListener("beforeunload", () => { save(); scorm.finish(); });
-render();
+// Start: inside a frame (the Hub's player), wait up to 5 seconds for its
+// connection. Opened on its own (a preview) there is nothing to wait for.
+async function boot() {
+  const framed = window.parent !== window;
+  for (let i = 0; framed && !window.QUIZ_NO_LMS && !scorm.connected() && i < 50; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  loadState();
+  window.addEventListener("beforeunload", () => { save(); scorm.finish(); });
+  render();
+}
+boot();

@@ -5,6 +5,7 @@ import { RecruitmentAuthError, canViewerOpenApplication, listApplicantsForReview
 import { getApplication } from "./submissions";
 import { InterviewError, createInterview } from "./interviews";
 import { decideWithoutInterview } from "./interview-decisions";
+import { releaseDecisions, sendRejections } from "./decisions";
 import { DirectorOfferError, offerDirectorDepartment, revokeDirectorDepartmentOffer } from "./director-offers";
 
 /**
@@ -76,8 +77,13 @@ describe("offering a director-track applicant to a department they did not rank"
     const { id } = await offer(s.lead.id, s.app.id);
 
     expect(await finSees(s)).toEqual({ list: [s.app.id], cycles: [s.cycle.id], detail: true });
-    const iv = await createInterview(s.app.id, "FIN", s.finDirector.id);
-    expect(iv.departmentCode).toBe("FIN");
+    // The offer opens a placeholder interview for FIN: undecided, unscheduled.
+    const iv = await prisma.interview.findUniqueOrThrow({
+      where: { applicationId_departmentCode: { applicationId: s.app.id, departmentCode: "FIN" } },
+    });
+    expect([iv.decision, iv.scheduledAt, iv.invitedAt]).toEqual(["PENDING", null, null]);
+    // A second interview for FIN is refused; directors work from the placeholder.
+    await expect(createInterview(s.app.id, "FIN", s.finDirector.id)).rejects.toThrow(InterviewError);
     const decided = await decideWithoutInterview(s.app.id, "FIN", "WAITLIST", s.finDirector.id, null);
     expect(decided.id).toBe(iv.id);
 
@@ -120,6 +126,8 @@ describe("revoking an offer", () => {
     await revokeDirectorDepartmentOffer(s.lead.id, id);
 
     expect(await finSees(s)).toEqual({ list: [], cycles: [], detail: false });
+    // The placeholder interview goes with the offer.
+    expect(await prisma.interview.count({ where: { applicationId: s.app.id, departmentCode: "FIN" } })).toBe(0);
     await expect(createInterview(s.app.id, "FIN", s.finDirector.id)).rejects.toThrow(RecruitmentAuthError);
     expect((await getApplication(s.app.id))!.directorDepartmentOffers).toEqual([]);
 
@@ -128,11 +136,29 @@ describe("revoking an offer", () => {
     expect((await finSees(s)).detail).toBe(true);
   });
 
-  it("is refused once the department holds an interview for the applicant", async () => {
+  it("is refused once the department has acted on the applicant", async () => {
     const s = await seed();
     const { id } = await offer(s.lead.id, s.app.id);
-    await createInterview(s.app.id, "FIN", s.finDirector.id);
+    await prisma.interview.update({
+      where: { applicationId_departmentCode: { applicationId: s.app.id, departmentCode: "FIN" } },
+      data: { scheduledAt: new Date("2026-12-11T15:00:00Z") },
+    });
     await expect(revokeDirectorDepartmentOffer(s.lead.id, id)).rejects.toThrow("the offer stays");
     expect((await finSees(s)).detail).toBe(true);
+  });
+});
+
+describe("an applicant one department rejected, offered to another", () => {
+  it("is not sent a rejection while the offered department is still deciding", async () => {
+    const s = await seed();
+    await decideWithoutInterview(s.app.id, "SRHD", "REJECT", s.lead.id, null);
+    await offer(s.lead.id, s.app.id);
+    await releaseDecisions(s.cycle.id, s.lead.id);
+
+    expect((await sendRejections(s.cycle.id, s.lead.id)).sent).toBe(0);
+    expect(await prisma.emailLog.count({ where: { template: "recruitment.rejection" } })).toBe(0);
+
+    await decideWithoutInterview(s.app.id, "FIN", "REJECT", s.finDirector.id, null);
+    expect((await sendRejections(s.cycle.id, s.lead.id)).sent).toBe(1);
   });
 });

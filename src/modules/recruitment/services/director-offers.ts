@@ -103,6 +103,31 @@ export async function offerDirectorDepartment(
     entityId: row.id,
     after: { applicationId: app.id, departmentCode, reason },
   });
+  // Hold the department open. The offer exists because another department may
+  // have turned the applicant down, and every reader that decides whether
+  // someone is "not selected" (the rejection send, the bulk reject's skip, the
+  // applicant portal) looks at Interview rows, not offers. An undecided,
+  // unscheduled row is exactly what those readers already treat as a department
+  // still deciding (see decideWithoutInterview), so without it the applicant
+  // would read as rejected while the offered department is still considering
+  // them. Directors schedule or decide from this row as usual.
+  const placeholder = await prisma.interview.createMany({
+    data: [{ applicationId: app.id, departmentCode, createdById: actorId }],
+    skipDuplicates: true,
+  });
+  if (placeholder.count === 1) {
+    const iv = await prisma.interview.findUniqueOrThrow({
+      where: { applicationId_departmentCode: { applicationId: app.id, departmentCode } },
+      select: { id: true },
+    });
+    await recordAudit({
+      actorPersonId: actorId,
+      action: "recruitment.interview_create",
+      entityType: "Interview",
+      entityId: iv.id,
+      after: { applicationId: app.id, departmentCode, fromDirectorOffer: true },
+    });
+  }
   return row;
 }
 
@@ -133,9 +158,27 @@ export async function revokeDirectorDepartmentOffer(
   await assertMayActOnApplication(offer.application, actorId);
   const interview = await prisma.interview.findUnique({
     where: { applicationId_departmentCode: { applicationId: offer.applicationId, departmentCode: offer.departmentCode } },
-    select: { id: true },
+    select: {
+      id: true,
+      decision: true,
+      scheduledAt: true,
+      invitedAt: true,
+      notes: true,
+      _count: { select: { evaluations: true, panelists: true } },
+    },
   });
-  if (interview) {
+  // The placeholder the offer created does not count as the department acting.
+  // Anything beyond it does: a decision, a time, an invite, notes, a panel or an
+  // evaluation.
+  const untouched =
+    !interview ||
+    (interview.decision === "PENDING" &&
+      interview.scheduledAt === null &&
+      interview.invitedAt === null &&
+      !interview.notes &&
+      interview._count.evaluations === 0 &&
+      interview._count.panelists === 0);
+  if (!untouched) {
     throw new DirectorOfferError(`${offer.departmentCode} already has an interview or a decision for this applicant, so the offer stays.`);
   }
   const claimed = await prisma.directorDepartmentOffer.updateMany({
@@ -143,6 +186,21 @@ export async function revokeDirectorDepartmentOffer(
     data: { revokedAt: new Date(), revokedById: actorId },
   });
   if (claimed.count === 0) throw new DirectorOfferError("That offer was already revoked.");
+  // Remove the placeholder, guarded so a row the department has since started
+  // using survives.
+  if (interview) {
+    await prisma.interview.deleteMany({
+      where: {
+        id: interview.id,
+        decision: "PENDING",
+        scheduledAt: null,
+        invitedAt: null,
+        notes: null,
+        evaluations: { none: {} },
+        panelists: { none: {} },
+      },
+    });
+  }
   await recordAudit({
     actorPersonId: actorId,
     action: "recruitment.director_offer_revoked",

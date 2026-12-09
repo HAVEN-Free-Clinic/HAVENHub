@@ -721,7 +721,10 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
                             <DateTime value={row.offer.offeredAt} />
                           </p>
                           <p className="whitespace-pre-line text-foreground-soft">&ldquo;{row.offer.reason}&rdquo;</p>
-                          {scope.all && !row.iv && (
+                          {/* The offer leaves an undecided, unscheduled placeholder interview for
+                              the department; revoking is offered until the department acts on it.
+                              The service refuses if anything more has happened since. */}
+                          {scope.all && (!row.iv || (!row.underWay && row.iv.decision === "PENDING")) && (
                             <form action={revokeDirectorOfferAction.bind(null, id, applicationId, row.offer.id)}>
                               <SubmitButton size="sm" variant="outline" pendingLabel="Revoking…">Revoke offer</SubmitButton>
                             </form>

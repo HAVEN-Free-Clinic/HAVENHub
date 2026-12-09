@@ -36,7 +36,7 @@ const state = {
   history: saved.history || {},
   attempts: saved.attempts || 0,
   lastScore: saved.lastScore ?? null,
-  passed: (scorm.get("cmi.core.lesson_status") || "") === "passed" || !!saved.passed,
+  passed: ["passed", "completed"].includes(scorm.get("cmi.core.lesson_status") || "") || !!saved.passed,
   answers: {},
   wrong: [],
 };

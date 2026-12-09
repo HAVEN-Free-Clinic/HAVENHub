@@ -135,7 +135,10 @@ test("learning: a self-scoring quiz package fails, then passes and clears the co
     .poll(async () => (await prisma.courseProgress.findFirst({ where: { courseId } }))?.status ?? null)
     .toBe("COMPLETE");
   const sco = await prisma.scoProgress.findFirst({ where: { courseId } });
-  expect(sco?.lessonStatus).toBe("passed");
+  // The package reports "passed"; the Hub latches a finished SCO and stores it
+  // as "completed" (persistScoCmi), so either means done.
+  expect(["passed", "completed"]).toContain(sco?.lessonStatus);
+  expect(sco?.completedAt).not.toBeNull();
   expect(sco?.scoreRaw).toBe(100);
   // The history answer and attempt count ride along in suspend_data
   const saved = JSON.parse(sco?.suspendData ?? "{}");

@@ -33,6 +33,7 @@ import {
   declineDualAppointment,
   requestDualAppointment,
 } from "@/modules/recruitment/services/dual-appointments";
+import { excuseInfoSession, clearInfoSessionExcuse } from "@/modules/recruitment/services/info-session-flags";
 
 // Each form on the applicant page carries its own error param so a failure renders
 // in the card that produced it. A single shared `error` used to dump routing and
@@ -592,4 +593,30 @@ export async function bulkReopenApplicantsAction(
     }
     throw err;
   }
+}
+
+export async function excuseInfoSessionAction(cycleId: string, applicationId: string, formData: FormData) {
+  const person = await requirePersonSession();
+  try {
+    await excuseInfoSession(applicationId, String(formData.get("reason") ?? ""), person.personId);
+  } catch (err) {
+    if (err instanceof RecruitmentAuthError || err instanceof AcceptanceError) {
+      redirect(bounce(cycleId, applicationId, { excuseError: (err as Error).message }));
+    }
+    throw err;
+  }
+  redirect(bounce(cycleId, applicationId, { saved: "info-excused" }));
+}
+
+export async function clearInfoSessionExcuseAction(cycleId: string, applicationId: string) {
+  const person = await requirePersonSession();
+  try {
+    await clearInfoSessionExcuse(applicationId, person.personId);
+  } catch (err) {
+    if (err instanceof RecruitmentAuthError || err instanceof AcceptanceError) {
+      redirect(bounce(cycleId, applicationId, { excuseError: (err as Error).message }));
+    }
+    throw err;
+  }
+  redirect(bounce(cycleId, applicationId, { saved: "info-excuse-cleared" }));
 }

@@ -12,7 +12,7 @@ import { reviewScope, listAcceptances, canViewApplication, recordApplicationView
 import { cycleReviewLock } from "@/modules/recruitment/services/review-lock";
 import { CycleLockedNotice } from "@/modules/recruitment/components/cycle-locked-notice";
 import { can } from "@/platform/rbac/engine";
-import { scheduleInterviewAction, decideWithoutInterviewAction, committeeScoreAction, routeAction, decideRoutedAction, reopenDecisionAction, rescindAcceptanceAction, reopenWithdrawnAction, excuseApplicantAbsenceAction, clearApplicantExcuseAction, assessApplicantLanguageAction, requestDualAppointmentFromApplicantAction, decideDualAppointmentFromApplicantAction } from "../actions";
+import { scheduleInterviewAction, decideWithoutInterviewAction, committeeScoreAction, routeAction, decideRoutedAction, reopenDecisionAction, rescindAcceptanceAction, reopenWithdrawnAction, excuseApplicantAbsenceAction, clearApplicantExcuseAction, excuseInfoSessionAction, clearInfoSessionExcuseAction, assessApplicantLanguageAction, requestDualAppointmentFromApplicantAction, decideDualAppointmentFromApplicantAction } from "../actions";
 import { listDualAppointments, type DualAppointmentRow } from "@/modules/recruitment/services/dual-appointments";
 import { MAX_APPOINTED_DEPARTMENTS } from "@/modules/recruitment/engine/dual-appointments";
 import { getApplicantAbsenceExcuse } from "@/modules/recruitment/services/training";
@@ -20,6 +20,7 @@ import { languagesToAssessBeforeAcceptance, priorLanguageVerdicts } from "@/plat
 import { nextDualFallback } from "@/platform/dual-roles/catalog";
 import { LanguageAssessmentCard } from "@/modules/recruitment/components/language-assessment-card";
 import { ExcuseAbsenceButton } from "@/modules/recruitment/components/excuse-absence-button";
+import { ExcuseInfoSessionButton } from "@/modules/recruitment/components/excuse-info-session-button";
 import { listApplicationInterviews } from "@/modules/recruitment/services/interviews";
 import { DateTime } from "@/platform/dates/display";
 import { committeeScoreSummary } from "@/modules/recruitment/services/committee-scoring";
@@ -538,6 +539,47 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
                 ? " No check-in at any of this cycle's info sessions, by account or by email. A flag, not a decision."
                 : " Their check-in will show here once they attend."}
             </Alert>
+          )}
+          {/* Info session excuse. The lead (review_all) records it when a department
+              or recruitment let the applicant skip every session; an excused
+              application is not flagged and the flagged bulk reject skips it. Shown
+              to anyone once recorded, so a reviewer sees why there is no flag. */}
+          {infoSession === "EXCUSED" && (
+            <Card>
+              <SectionHeader>Info session</SectionHeader>
+              <p className="mt-1 text-sm text-foreground-soft">
+                <Badge tone="warning">Excused</Badge> from the info session requirement.
+              </p>
+              {app.infoSessionExcuseReason && (
+                <p className="mt-2 text-sm text-foreground">&ldquo;{app.infoSessionExcuseReason}&rdquo;</p>
+              )}
+              {app.infoSessionExcusedAt && (
+                <p className="mt-1 text-xs text-subtle-foreground">
+                  Recorded on <DateTime value={app.infoSessionExcusedAt} />.
+                </p>
+              )}
+              {scope.all && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <ExcuseInfoSessionButton
+                    name={`${app.applicant.firstName} ${app.applicant.lastName}`}
+                    currentReason={app.infoSessionExcuseReason}
+                    action={excuseInfoSessionAction.bind(null, id, applicationId)}
+                  />
+                  <form action={clearInfoSessionExcuseAction.bind(null, id, applicationId)}>
+                    <ConfirmButton label="Clear excuse" confirmLabel="Clear this excuse?" size="sm" />
+                  </form>
+                </div>
+              )}
+            </Card>
+          )}
+          {scope.all && (infoSession === "FLAGGED" || infoSession === "NOT_YET") && (
+            <div className="flex flex-wrap items-center gap-2">
+              <ExcuseInfoSessionButton
+                name={`${app.applicant.firstName} ${app.applicant.lastName}`}
+                currentReason={null}
+                action={excuseInfoSessionAction.bind(null, id, applicationId)}
+              />
+            </div>
           )}
           {ownApplication && seesCommitteeCard && (
             <Card>

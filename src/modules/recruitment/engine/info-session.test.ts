@@ -60,6 +60,13 @@ describe("infoSessionStatus", () => {
     expect(infoSessionStatus({ phase: "UPCOMING", attended: false, applicantType: "NEW" })).toBe("NOT_YET");
     expect(infoSessionStatus({ phase: "ENDED", attended: false, applicantType: "NEW" })).toBe("FLAGGED");
   });
+  it("never flags an excused applicant, but attendance still wins", () => {
+    expect(infoSessionStatus({ phase: "ENDED", attended: false, applicantType: "NEW", excused: true })).toBe("EXCUSED");
+    expect(infoSessionStatus({ phase: "UPCOMING", attended: false, applicantType: "NEW", excused: true })).toBe("EXCUSED");
+    expect(infoSessionStatus({ phase: "ENDED", attended: true, applicantType: "NEW", excused: true })).toBe("ATTENDED");
+    expect(infoSessionStatus({ phase: "NONE", attended: false, applicantType: "NEW", excused: true })).toBeNull();
+    expect(INFO_SESSION_BADGE.EXCUSED).toBeNull();
+  });
   it("never flags a renewal, before or after the last session", () => {
     expect(INFO_SESSION_EXEMPT_APPLICANT_TYPES).toContain("RENEWAL");
     expect(infoSessionStatus({ phase: "UPCOMING", attended: false, applicantType: "RENEWAL" })).toBe("EXEMPT");

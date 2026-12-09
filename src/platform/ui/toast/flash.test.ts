@@ -805,6 +805,8 @@ describe("classifyFlashParams", () => {
   it.each([
     ["info-excused", "Excused from the info session."],
     ["info-excuse-cleared", "Info session excuse cleared."],
+    ["director-offered", "Offered to the department. Its directors can now review this applicant."],
+    ["director-offer-revoked", "Department offer revoked."],
   ])("claims saved=%s on the applicant detail page", (value, message) => {
     const result = classifyFlashParams(
       paramsOf({ saved: value }),

@@ -50,3 +50,35 @@ export function rankedDirectorDepartments(
   const ranked = [...app.departmentChoices, ...(app.renewalDepartment ? [app.renewalDepartment] : [])];
   return [...new Set(ranked)].filter((d) => cycleDepartments.includes(d));
 }
+
+/** The part of a DirectorDepartmentOffer that decides access. */
+export type DirectorOfferRef = { departmentCode: string; revokedAt: Date | null };
+
+/**
+ * Every department that may review a director-track application: the ones it
+ * ranked, the department a renewal is renewing in, and any department a
+ * recruitment lead offered it to (services/director-offers.ts) that has not
+ * been revoked. In that order, without repeats.
+ *
+ * The one rule for "is this application in front of this department" on a
+ * director cycle. The roster, the cycle list, the detail page, scheduling an
+ * interview and deciding without one all read it, so they cannot disagree
+ * about whether an offered applicant is a department's to see.
+ *
+ * Not limited to the cycle's departments: callers that act on one department
+ * check that against the cycle themselves, and an offer is only ever made for
+ * one of them.
+ */
+export function directorDepartments(app: {
+  departmentChoices: string[];
+  renewalDepartment: string | null;
+  directorDepartmentOffers: DirectorOfferRef[];
+}): string[] {
+  return [
+    ...new Set([
+      ...app.departmentChoices,
+      ...(app.renewalDepartment ? [app.renewalDepartment] : []),
+      ...app.directorDepartmentOffers.filter((o) => o.revokedAt == null).map((o) => o.departmentCode),
+    ]),
+  ];
+}

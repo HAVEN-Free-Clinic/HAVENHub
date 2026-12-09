@@ -34,6 +34,7 @@ import {
   requestDualAppointment,
 } from "@/modules/recruitment/services/dual-appointments";
 import { excuseInfoSession, clearInfoSessionExcuse } from "@/modules/recruitment/services/info-session-flags";
+import { DirectorOfferError, offerDirectorDepartment, revokeDirectorDepartmentOffer } from "@/modules/recruitment/services/director-offers";
 
 // Each form on the applicant page carries its own error param so a failure renders
 // in the card that produced it. A single shared `error` used to dump routing and
@@ -606,6 +607,56 @@ export async function excuseInfoSessionAction(cycleId: string, applicationId: st
     throw err;
   }
   redirect(bounce(cycleId, applicationId, { saved: "info-excused" }));
+}
+
+/**
+ * Director cycles: a recruitment lead puts the applicant in front of a
+ * department they did not rank (services/director-offers.ts). The event is how
+ * we learn whether offered departments go on to interview or decide.
+ */
+export async function offerDirectorDepartmentAction(cycleId: string, applicationId: string, formData: FormData) {
+  const person = await requirePersonSession();
+  // Named apart from the scheduling form's departmentCode select on the same card.
+  const departmentCode = String(formData.get("offerDepartmentCode") ?? "").trim();
+  try {
+    await offerDirectorDepartment(person.personId, {
+      applicationId,
+      cycleId,
+      departmentCode,
+      reason: String(formData.get("offerReason") ?? ""),
+    });
+    await captureEvent({
+      distinctId: person.personId,
+      event: "director_department_offered",
+      properties: { cycle_id: cycleId, application_id: applicationId, department_code: departmentCode },
+      groups: await termGroupForCycle(cycleId, { [GROUP_DEPARTMENT]: departmentCode }),
+    });
+  } catch (err) {
+    if (err instanceof DirectorOfferError || err instanceof RecruitmentAuthError) {
+      redirect(bounce(cycleId, applicationId, { error: err.message }));
+    }
+    throw err;
+  }
+  redirect(bounce(cycleId, applicationId, { saved: "director-offered" }));
+}
+
+export async function revokeDirectorOfferAction(cycleId: string, applicationId: string, offerId: string) {
+  const person = await requirePersonSession();
+  try {
+    const revoked = await revokeDirectorDepartmentOffer(person.personId, offerId, { applicationId });
+    await captureEvent({
+      distinctId: person.personId,
+      event: "director_department_offer_revoked",
+      properties: { cycle_id: cycleId, application_id: applicationId, department_code: revoked.departmentCode },
+      groups: await termGroupForCycle(cycleId, { [GROUP_DEPARTMENT]: revoked.departmentCode }),
+    });
+  } catch (err) {
+    if (err instanceof DirectorOfferError || err instanceof RecruitmentAuthError) {
+      redirect(bounce(cycleId, applicationId, { error: err.message }));
+    }
+    throw err;
+  }
+  redirect(bounce(cycleId, applicationId, { saved: "director-offer-revoked" }));
 }
 
 export async function clearInfoSessionExcuseAction(cycleId: string, applicationId: string) {

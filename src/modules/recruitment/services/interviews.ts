@@ -12,6 +12,7 @@ import {
   visibleApplicationWhere,
 } from "./review-lock";
 import { renderCycleEmail } from "../email/render";
+import { directorDepartments } from "../engine/interview-mode";
 import { renderEmail } from "@/platform/email/templates/renderEmail";
 import { notify, type NotifyInput } from "@/platform/notifications/notify";
 import { getSetting } from "@/platform/settings/service";
@@ -41,7 +42,10 @@ async function assertCanManage(
 }
 
 export async function createInterview(applicationId: string, departmentCode: string, createdById: string): Promise<Interview> {
-  const app = await prisma.application.findUnique({ where: { id: applicationId }, include: { cycle: true } });
+  const app = await prisma.application.findUnique({
+    where: { id: applicationId },
+    include: { cycle: true, directorDepartmentOffers: { select: { departmentCode: true, revokedAt: true } } },
+  });
   if (!app) throw new InterviewError("Application not found.");
   // A DRAFT application is not a real submission, so it must not be
   // interviewed (and later accepted) (audit3 L1).
@@ -57,7 +61,7 @@ export async function createInterview(applicationId: string, departmentCode: str
   if (!(scope.all || scope.departmentCodes.includes(departmentCode))) {
     throw new RecruitmentAuthError("You can't manage interviews for that department.");
   }
-  if (!scope.all && !app.departmentChoices.includes(departmentCode)) {
+  if (!scope.all && !directorDepartments(app).includes(departmentCode)) {
     throw new RecruitmentAuthError("This applicant did not rank that department.");
   }
   try {

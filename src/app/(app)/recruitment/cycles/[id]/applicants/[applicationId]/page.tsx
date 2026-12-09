@@ -12,8 +12,9 @@ import { reviewScope, listAcceptances, canViewApplication, recordApplicationView
 import { cycleReviewLock } from "@/modules/recruitment/services/review-lock";
 import { CycleLockedNotice } from "@/modules/recruitment/components/cycle-locked-notice";
 import { can } from "@/platform/rbac/engine";
-import { scheduleInterviewAction, decideWithoutInterviewAction, committeeScoreAction, routeAction, decideRoutedAction, reopenDecisionAction, rescindAcceptanceAction, reopenWithdrawnAction, excuseApplicantAbsenceAction, clearApplicantExcuseAction, excuseInfoSessionAction, clearInfoSessionExcuseAction, assessApplicantLanguageAction, requestDualAppointmentFromApplicantAction, decideDualAppointmentFromApplicantAction } from "../actions";
+import { scheduleInterviewAction, decideWithoutInterviewAction, committeeScoreAction, routeAction, decideRoutedAction, reopenDecisionAction, rescindAcceptanceAction, reopenWithdrawnAction, excuseApplicantAbsenceAction, clearApplicantExcuseAction, excuseInfoSessionAction, clearInfoSessionExcuseAction, assessApplicantLanguageAction, requestDualAppointmentFromApplicantAction, decideDualAppointmentFromApplicantAction, offerDirectorDepartmentAction, revokeDirectorOfferAction } from "../actions";
 import { listDualAppointments, type DualAppointmentRow } from "@/modules/recruitment/services/dual-appointments";
+import { listDirectorDepartmentOffers } from "@/modules/recruitment/services/director-offers";
 import { MAX_APPOINTED_DEPARTMENTS } from "@/modules/recruitment/engine/dual-appointments";
 import { getApplicantAbsenceExcuse } from "@/modules/recruitment/services/training";
 import { languagesToAssessBeforeAcceptance, priorLanguageVerdicts } from "@/platform/languages";
@@ -49,7 +50,7 @@ import { TextLink } from "@/platform/ui/text-link";
 import { FormRow, RowField } from "@/platform/ui/form";
 import { DECISION_LABELS, DecisionBadge } from "@/modules/recruitment/components/status-badge";
 import { stripInlineFormatting } from "@/platform/ui/inline-markers";
-import { isDecidedWithoutInterview, isInterviewUnderWay, rankedDirectorDepartments } from "@/modules/recruitment/engine/interview-mode";
+import { directorDepartments, isDecidedWithoutInterview, isInterviewUnderWay, rankedDirectorDepartments } from "@/modules/recruitment/engine/interview-mode";
 import { infoSessionStatuses } from "@/modules/recruitment/services/info-session-flags";
 import { INFO_SESSION_BADGE } from "@/modules/recruitment/engine/info-session";
 
@@ -102,7 +103,7 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
   await recordApplicationView(person.personId, applicationId);
   const eligible = seeAll
     ? app.cycle.departments
-    : app.cycle.departments.filter((d) => scope.departmentCodes.includes(d) && app.departmentChoices.includes(d));
+    : app.cycle.departments.filter((d) => scope.departmentCodes.includes(d) && directorDepartments(app).includes(d));
   // Do-not-rehire, when this applicant is a known past member. Advisory: it is
   // rendered for the reviewer to weigh, and deliberately does not gate, filter,
   // or hide anything on this page. Resolved on the account link, or on the
@@ -265,19 +266,30 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
   const offMyPile = queueScope?.pooled === true && !queueScope.assignedIds.has(applicationId);
   const canRoute = scope.all && app.cycle.track === "VOLUNTEER"; // recruitment.review_all; routing is volunteer-only
   const routedOffChoice = app.routedDepartmentCode != null && !app.departmentChoices.includes(app.routedDepartmentCode);
-  // Director cycles: one row per department the applicant ranked (plus any
-  // department that already holds an interview row), each either extending an
-  // interview or deciding without one. A department's outcome is shown only to
-  // someone who could decide it, or who sees every department, so one
-  // department's verdict is not read off this page by another's director.
+  // Director cycles: one row per department the applicant ranked or a lead
+  // offered them to (plus any department that already holds an interview row),
+  // each either extending an interview or deciding without one. A department's
+  // outcome is shown only to someone who could decide it, or who sees every
+  // department, so one department's verdict is not read off this page by
+  // another's director. The same goes for an offer and its reason: another
+  // department's director does not see that the lead sent this applicant on.
   const interviewByDept = new Map(existingInterviews.map((iv) => [iv.departmentCode, iv]));
+  const offers = app.cycle.track === "DIRECTOR" ? await listDirectorDepartmentOffers(applicationId) : [];
+  const offerByDept = new Map(offers.map((o) => [o.departmentCode, o]));
   const directorDeptRows = app.cycle.track === "DIRECTOR"
-    ? [...new Set([...rankedDirectorDepartments(app, app.cycle.departments), ...interviewByDept.keys()])].map((code) => {
+    ? [...new Set([
+        ...rankedDirectorDepartments(app, app.cycle.departments),
+        ...offers
+          .map((o) => o.departmentCode)
+          .filter((d) => app.cycle.departments.includes(d) && (seeAll || scope.departmentCodes.includes(d))),
+        ...interviewByDept.keys(),
+      ])].map((code) => {
         const iv = interviewByDept.get(code) ?? null;
         const inScope = scope.all || scope.departmentCodes.includes(code);
         return {
           code,
           iv,
+          offer: offerByDept.get(code) ?? null,
           showOutcome: seeAll || inScope,
           canDecide: inScope && !ownApplication && app.status === "SUBMITTED",
           underWay: iv ? isInterviewUnderWay(iv) : false,
@@ -285,6 +297,13 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
         };
       })
     : [];
+  // Where a lead could still send a director-track applicant: a cycle
+  // department the applicant neither ranked nor was already offered to.
+  const offerChoices =
+    app.cycle.track === "DIRECTOR" && scope.all && !ownApplication && app.status === "SUBMITTED"
+      && (app.cycle.status === "OPEN" || app.cycle.status === "CLOSED")
+      ? app.cycle.departments.filter((d) => !directorDepartments(app).includes(d))
+      : [];
   // Info-session attendance (engine/info-session.ts). A flag for the reviewer,
   // never a decision: nothing on this page acts on it.
   const infoSession = (await infoSessionStatuses(id, [app])).byApplicationId.get(applicationId) ?? null;
@@ -667,8 +686,8 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
             <Card>
               <SectionHeader>Interviews and decisions</SectionHeader>
               <p className="mt-2 text-xs text-subtle-foreground">
-                For each department this applicant ranked, extend an interview or decide without one. Decisions stay
-                confidential until they are released.
+                For each department this applicant ranked or was offered to, extend an interview or decide without
+                one. Decisions stay confidential until they are released.
               </p>
               {directorDeptRows.length > 0 && (
                 <ul className="mt-3 divide-y divide-border-subtle text-sm">
@@ -698,6 +717,20 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
                           </TextLink>
                         )}
                       </div>
+                      {row.showOutcome && row.offer && (
+                        <div className="space-y-1">
+                          <p className="text-xs text-subtle-foreground">
+                            <Badge>Offered</Badge> Not ranked by the applicant. Offered by {row.offer.offeredByName} ·{" "}
+                            <DateTime value={row.offer.offeredAt} />
+                          </p>
+                          <p className="whitespace-pre-line text-foreground-soft">&ldquo;{row.offer.reason}&rdquo;</p>
+                          {scope.all && !row.iv && (
+                            <form action={revokeDirectorOfferAction.bind(null, id, applicationId, row.offer.id)}>
+                              <SubmitButton size="sm" variant="outline" pendingLabel="Revoking…">Revoke offer</SubmitButton>
+                            </form>
+                          )}
+                        </div>
+                      )}
                       {row.canDecide && !row.underWay && (
                         <form action={decideWithoutInterviewAction.bind(null, id, applicationId)}>
                           <input type="hidden" name="departmentCode" value={row.code} />
@@ -743,6 +776,22 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
               ) : directorDeptRows.length === 0 ? (
                 <EmptyState inline className="mt-3">No eligible department to interview for in your scope.</EmptyState>
               ) : null}
+              {offerChoices.length > 0 && (
+                <form action={offerDirectorDepartmentAction.bind(null, id, applicationId)}>
+                  <FormRow className="mt-4 border-t border-border-subtle pt-4">
+                    <RowField label="Offer to a department they didn't rank">
+                      <Select name="offerDepartmentCode" required defaultValue="">
+                        <option value="" disabled>Select…</option>
+                        {offerChoices.map((d) => (<option key={d} value={d}>{d}</option>))}
+                      </Select>
+                    </RowField>
+                    <RowField label="Why" hint="Required. That department's directors read it." width="grow">
+                      <Input name="offerReason" required maxLength={500} />
+                    </RowField>
+                    <SubmitButton size="sm" pendingLabel="Offering…">Offer</SubmitButton>
+                  </FormRow>
+                </form>
+              )}
             </Card>
           ) : (
             <Card>

@@ -658,6 +658,21 @@ const FLASH_REGISTRY: readonly FlashRegistryEntry[] = [
     tone: "success",
     message: () => "Info session excuse cleared.",
   },
+  {
+    // recruitment/cycles/[id]/applicants/actions.ts (offerDirectorDepartmentAction).
+    params: ["saved"],
+    matchValues: { saved: "director-offered" },
+    pathnames: [APPLICANT_DETAIL_PATHNAME],
+    tone: "success",
+    message: () => "Offered to the department. Its directors can now review this applicant.",
+  },
+  {
+    params: ["saved"],
+    matchValues: { saved: "director-offer-revoked" },
+    pathnames: [APPLICANT_DETAIL_PATHNAME],
+    tone: "success",
+    message: () => "Department offer revoked.",
+  },
 
   // learning/manage/actions.ts. Two forms live on one course page (the course
   // fields and the assignment picker) and neither moves the user anywhere, so

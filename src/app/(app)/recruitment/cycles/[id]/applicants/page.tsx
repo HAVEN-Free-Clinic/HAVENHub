@@ -500,6 +500,16 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
                         Routed: {a.routedDepartmentCode}
                       </Badge>
                     )}
+                    {/* Director track: a department the applicant did not rank,
+                        offered by a lead (services/director-offers.ts). Shown to
+                        that department and to leads, like on the detail page. */}
+                    {a.directorDepartmentOffers
+                      .filter((o) => o.revokedAt == null && (scope.all || myDepartments.has(o.departmentCode)))
+                      .map((o) => (
+                        <Badge key={o.departmentCode} title={`Offered to ${o.departmentCode} by a recruitment lead`}>
+                          Offered: {o.departmentCode}
+                        </Badge>
+                      ))}
                   </span>
                 </TD>
                 <TD>

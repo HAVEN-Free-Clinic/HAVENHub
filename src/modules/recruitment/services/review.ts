@@ -4,6 +4,7 @@ import { prisma } from "@/platform/db";
 import { invitedEmailsFor } from "./invites";
 import { reviewerIdentity } from "./own-application";
 import { isOwnApplication } from "../engine/own-application";
+import { directorDepartments, type DirectorOfferRef } from "../engine/interview-mode";
 import { can } from "@/platform/rbac/engine";
 import { manageableDepartmentIds } from "@/platform/departments";
 import { recordAudit } from "@/platform/audit";
@@ -50,6 +51,11 @@ export type ViewableApplication = {
    *  directors too. Optional so a caller holding a bare Application row still
    *  type-checks; such a caller simply does not grant that access. */
   dualAppointments?: { departmentCode: string; status: string }[];
+  /** Director track: a recruitment lead's offer opens the application to a
+   *  department the applicant did not rank. Optional for the same reason as
+   *  dualAppointments above. */
+  renewalDepartment?: string | null;
+  directorDepartmentOffers?: DirectorOfferRef[];
 };
 
 /** May this viewer see one application's detail (and its uploaded files)?
@@ -58,8 +64,9 @@ export type ViewableApplication = {
  *  same track-aware model as listApplicantsForReview: SRR/review_all, cycle
  *  managers, and committee scorers see every application; a scope-director sees
  *  a VOLUNTEER application only when it was ROUTED to their department, and a
- *  DIRECTOR-track application when it RANKED their department (director-track
- *  cycles have no routing stage). Pass the viewer's already-resolved scope and
+ *  DIRECTOR-track application when it RANKED their department or a recruitment
+ *  lead offered it to them (directorDepartments; director-track cycles have no
+ *  routing stage). Pass the viewer's already-resolved scope and
  *  permission flags so callers that need them for rendering don't re-query.
  *
  *  The review lock comes first and outranks every role: someone who applied in
@@ -79,7 +86,11 @@ export function canViewApplication(
     // theirs too. A PENDING request does not open the record; approval does.
     return (app.dualAppointments ?? []).some((d) => d.status === "APPROVED" && mine.has(d.departmentCode));
   }
-  return app.departmentChoices.some((d) => mine.has(d));
+  return directorDepartments({
+    departmentChoices: app.departmentChoices,
+    renewalDepartment: app.renewalDepartment ?? null,
+    directorDepartmentOffers: app.directorDepartmentOffers ?? [],
+  }).some((d) => mine.has(d));
 }
 
 /** `canViewApplication` for a caller that has not already resolved the viewer's
@@ -205,6 +216,7 @@ export type ReviewApplication = Application & {
   isOwnApplication: boolean;
   acceptances: Acceptance[];
   dualAppointments: { departmentCode: string; status: string }[];
+  directorDepartmentOffers: DirectorOfferRef[];
   committeeScores: { score: number; scorerId: string }[];
   interviews: { decision: "PENDING" | "ACCEPT" | "REJECT" | "WAITLIST" }[];
 };
@@ -235,6 +247,7 @@ export async function listApplicantsForReview(cycleId: string, viewerId: string)
         applicant: { select: { firstName: true, lastName: true, email: true, emailLower: true, netId: true, applicantPersonId: true } },
         acceptances: true,
         dualAppointments: { select: { departmentCode: true, status: true } },
+        directorDepartmentOffers: { select: { departmentCode: true, revokedAt: true } },
         committeeScores: { select: { score: true, scorerId: true } },
         interviews: { select: { decision: true } },
       },
@@ -254,16 +267,12 @@ export async function listApplicantsForReview(cycleId: string, viewerId: string)
     };
   });
   if (seeAll) return apps;
-  const mine = new Set(scope.departmentCodes);
   const cycle = await prisma.recruitmentCycle.findUnique({ where: { id: cycleId }, select: { track: true } });
-  // Volunteer cycles: committee ROUTING drives a director's queue. Director-track
-  // cycles have no routing stage, so directors keep the ranked-choice view.
-  if (cycle?.track === "VOLUNTEER") {
-    // The same rule canViewApplication applies, so the list and the detail page
-    // agree: routed to one of theirs, or approved as one of theirs.
-    return apps.filter((a) => canViewApplication({ ...a, cycle: { track: "VOLUNTEER" } }, { scope, managesCycles: false, canScore: false, lock }));
-  }
-  return apps.filter((a) => a.departmentChoices.some((d) => mine.has(d)));
+  // The same rule canViewApplication applies, so the list and the detail page
+  // agree. Volunteer cycles: routed to one of theirs, or approved as one of
+  // theirs. Director-track cycles have no routing stage, so directors see what
+  // ranked their department or was offered to it.
+  return apps.filter((a) => canViewApplication({ ...a, cycle: { track: cycle?.track ?? "DIRECTOR" } }, { scope, managesCycles: false, canScore: false, lock }));
 }
 
 /**
@@ -369,7 +378,8 @@ export async function listWaitlisted(cycleId: string, viewerId: string): Promise
  *  cycle managers see every cycle with submitted applications; a committee
  *  scorer sees volunteer cycles with submitted applications; a scope-director
  *  sees volunteer cycles with an application ROUTED to their department, and
- *  director-track cycles with an application that RANKED their department. */
+ *  director-track cycles with an application that RANKED their department or
+ *  was offered to it (directorDepartments). */
 export async function listReviewableCycles(
   personId: string,
   // `status` is the CycleStatus enum, not a bare string. It was typed loosely,
@@ -410,7 +420,19 @@ export async function listReviewableCycles(
         },
       },
     });
-    or.push({ track: "DIRECTOR", applications: { some: { status: "SUBMITTED", departmentChoices: { hasSome: scope.departmentCodes } } } });
+    or.push({
+      track: "DIRECTOR",
+      applications: {
+        some: {
+          status: "SUBMITTED",
+          OR: [
+            { departmentChoices: { hasSome: scope.departmentCodes } },
+            { renewalDepartment: { in: scope.departmentCodes } },
+            { directorDepartmentOffers: { some: { revokedAt: null, departmentCode: { in: scope.departmentCodes } } } },
+          ],
+        },
+      },
+    });
   }
   if (or.length === 0) return [];
   return prisma.recruitmentCycle.findMany({

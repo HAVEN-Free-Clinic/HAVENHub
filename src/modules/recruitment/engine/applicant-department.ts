@@ -1,3 +1,5 @@
+import type { DirectorOfferRef } from "./interview-mode";
+
 /**
  * Which department an applicant row belongs to, for the roster's Department
  * filter.
@@ -21,11 +23,15 @@
 export type DepartmentedApplicant = {
   routedDepartmentCode: string | null;
   departmentChoices: string[];
+  /** Director track: a standing offer to a department they did not rank puts
+   *  the row in front of that department too (services/director-offers.ts). */
+  directorDepartmentOffers?: DirectorOfferRef[];
 };
 
 /** The department codes a row answers for. */
 export function applicantDepartments(a: DepartmentedApplicant): string[] {
-  return a.routedDepartmentCode ? [a.routedDepartmentCode] : a.departmentChoices;
+  if (a.routedDepartmentCode) return [a.routedDepartmentCode];
+  return [...new Set([...a.departmentChoices, ...(a.directorDepartmentOffers ?? []).map((o) => o.departmentCode)])];
 }
 
 /**

@@ -310,6 +310,8 @@ model Person {
   dualRoleDecisions              DualRoleInterest[]           @relation("dualRoleInterestDecider")
   dualAppointmentsRequested      DualAppointment[]            @relation("dualAppointmentRequestedBy")
   dualAppointmentsDecided        DualAppointment[]            @relation("dualAppointmentDecidedBy")
+  directorOffersMade             DirectorDepartmentOffer[]    @relation("directorOfferOfferedBy")
+  directorOffersRevoked          DirectorDepartmentOffer[]    @relation("directorOfferRevokedBy")
   applicantSubmissions           Applicant[]                  @relation("ApplicantPerson")
   contractsPromoted              OnboardingContract[]         @relation("contractPromotedBy")
   contractsPromotedTo            OnboardingContract[]         @relation("contractPromotedPerson")
@@ -3036,6 +3038,7 @@ model Application {
   acceptances            Acceptance[]
   dualRoleInterests      DualRoleInterest[]
   dualAppointments       DualAppointment[]
+  directorDepartmentOffers DirectorDepartmentOffer[]
   interviews             Interview[]
   languageAssessments    ApplicationLanguageAssessment[]
   languageReviewLater    LanguageReviewDeferral[]
@@ -3124,6 +3127,37 @@ model DualAppointment {
 
   @@unique([applicationId, departmentCode])
   @@index([status])
+}
+
+/// A director-track application put in front of a department the applicant
+/// did not rank.
+///
+/// On a director cycle the ranked list is what gives a department access to an
+/// applicant; there is no routing stage. This is the exception a recruitment
+/// lead (recruitment.review_all) makes when another department might fit: while
+/// it stands, that department's directors can see the application, interview
+/// it and decide it exactly as if it had been ranked. departmentChoices is left
+/// alone, so the applicant's own ranking is still what they submitted.
+///
+/// Revoked rather than deleted, and reused on a second offer for the same pair;
+/// the full history is in the audit log.
+model DirectorDepartmentOffer {
+  id             String    @id @default(cuid())
+  applicationId  String
+  departmentCode String
+  /// Why the lead thinks this department fits. Shown to that department.
+  reason         String
+  offeredById    String
+  offeredAt      DateTime  @default(now())
+  revokedAt      DateTime?
+  revokedById    String?
+  updatedAt      DateTime  @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  offeredBy   Person      @relation("directorOfferOfferedBy", fields: [offeredById], references: [id], onDelete: Restrict)
+  revokedBy   Person?     @relation("directorOfferRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@unique([applicationId, departmentCode])
 }
 
 enum DualRoleStatus {

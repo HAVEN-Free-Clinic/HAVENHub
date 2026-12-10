@@ -6,7 +6,7 @@ import { InterviewError } from "./interviews";
 import { assertMayActOnApplication } from "./review-lock";
 import { reviewerIdentity } from "./own-application";
 import { isOwnApplication } from "../engine/own-application";
-import { isInterviewUnderWay, rankedDirectorDepartments } from "../engine/interview-mode";
+import { ACTIVE_DIRECTOR_OFFERS, directorDepartments, isInterviewUnderWay } from "../engine/interview-mode";
 
 export type InterviewOutcome = "ACCEPT" | "REJECT" | "WAITLIST";
 
@@ -117,7 +117,7 @@ export async function decideInterview(
  * Decide a director-track department's outcome without extending an interview.
  *
  * Reviewers choose between "extend interview" and "not extend interview" for
- * each department an applicant ranked. The second has no Interview of its own
+ * each department an applicant ranked or was offered to. The second has no Interview of its own
  * to decide, so this creates (or reuses) that department's Interview row with no
  * time and no invite, and decides it through decideInterview. Everything that
  * reads a director decision (the Acceptance it mints, the emailed-acceptance
@@ -151,6 +151,7 @@ export async function decideWithoutInterview(
       applicantId: true,
       departmentChoices: true,
       renewalDepartment: true,
+      directorDepartmentOffers: ACTIVE_DIRECTOR_OFFERS,
       cycle: { select: { track: true, departments: true } },
       applicant: { select: { applicantPersonId: true, netId: true, emailLower: true } },
     },
@@ -158,7 +159,7 @@ export async function decideWithoutInterview(
   if (!app) throw new InterviewError("Application not found.");
   if (app.status !== "SUBMITTED") throw new InterviewError("This application hasn't been submitted yet.");
   if (app.cycle.track !== "DIRECTOR") throw new InterviewError("Deciding without an interview applies to director cycles.");
-  if (!rankedDirectorDepartments(app, app.cycle.departments).includes(departmentCode)) {
+  if (!app.cycle.departments.includes(departmentCode) || !directorDepartments(app).includes(departmentCode)) {
     throw new InterviewError("This applicant did not rank that department.");
   }
   // The same two guards decideInterview runs, in the same shape, so nothing is

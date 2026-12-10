@@ -81,8 +81,8 @@ test("learning: course options save, and directors see their department's comple
   const card = volunteer.getByRole("link", { name: new RegExp(title) });
   await expect(card).toContainText("Not required to volunteer");
   await expect(card).toContainText("Retake every 12 months");
-  const forbidden = await volunteer.goto(`/learning/dashboard?course=${courseId}`);
-  expect(forbidden?.status()).toBe(404);
+  await volunteer.goto(`/learning/dashboard?course=${courseId}`);
+  await expect(volunteer).toHaveURL(/\/no-access/);
   await volunteer.close();
 
   // The director reaches the list from My courses and sees the pass

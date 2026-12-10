@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { redirect } from "next/navigation";
 import { requireModuleAccess } from "@/platform/auth/session";
 import { can } from "@/platform/rbac/engine";
 import { PageHeader } from "@/platform/ui/page-header";
@@ -24,14 +24,15 @@ export default async function LearningDashboardPage({
   // department; an active director sees only the courses that let directors
   // see completion, for their own department(s) (listCoursesForDashboard and
   // getCourseCompletion enforce that, this page just follows). Anyone else,
-  // or a director with no such course, gets a 404 as before.
+  // or a director with no such course, lands on /no-access, the same denial
+  // requirePermission gave this page before.
   const person = await requireModuleAccess("learning");
   const [canViewAll, canManage] = await Promise.all([
     can(person.personId, "learning.view_progress"),
     can(person.personId, "learning.manage_courses"),
   ]);
   const courses = await listCoursesForDashboard(person.personId);
-  if (!canViewAll && courses.length === 0) notFound();
+  if (!canViewAll && courses.length === 0) redirect("/no-access");
   const description = canViewAll
     ? "Who has completed each course, by department."
     : "Who in your department has completed each course.";
@@ -64,7 +65,7 @@ export default async function LearningDashboardPage({
     rows = selected ? await getCourseCompletion(selected, person.personId) : [];
   } catch (err) {
     // A ?course= the viewer may not see (another department's, say).
-    if (err instanceof LearningAuthError) notFound();
+    if (err instanceof LearningAuthError) redirect("/no-access");
     throw err;
   }
   // Bound the rendered table: a full clinic roster can be hundreds of learners,

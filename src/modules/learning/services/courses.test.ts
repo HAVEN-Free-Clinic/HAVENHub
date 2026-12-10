@@ -93,3 +93,39 @@ it("updateCourse with omitted recurrence does not revert a course back to ONCE",
   expect(updated.recurrence).toBe("PER_TERM");
 });
 
+
+it("a new course counts toward clearance and hides completion from directors, matching every existing course", async () => {
+  const { manager } = await seed();
+  const course = await createCourse({ title: "Intro" }, manager.id);
+  expect(course.countsForClearance).toBe(true);
+  expect(course.directorsSeeCompletion).toBe(false);
+});
+
+it("persists both assignment checkboxes, and leaves them alone when omitted", async () => {
+  const { manager, dept } = await seed();
+  const course = await createCourse({ title: "Intro" }, manager.id);
+  await setCourseAssignment(
+    course.id,
+    { departmentIds: [dept.id], assignToAll: false, audience: "EVERYONE", countsForClearance: false, directorsSeeCompletion: true },
+    manager.id
+  );
+  let edited = await getCourseForEdit(course.id);
+  expect(edited).toMatchObject({ countsForClearance: false, directorsSeeCompletion: true });
+
+  await setCourseAssignment(course.id, { departmentIds: [dept.id], assignToAll: false, audience: "EVERYONE" }, manager.id);
+  edited = await getCourseForEdit(course.id);
+  expect(edited).toMatchObject({ countsForClearance: false, directorsSeeCompletion: true });
+});
+
+it("persists a flip to ANNUAL recurrence for a SCORM course", async () => {
+  const { manager } = await seed();
+  const course = await createCourse({ title: "CLIA" }, manager.id);
+  const updated = await updateCourse(course.id, { title: "CLIA", recurrence: "ANNUAL" }, manager.id);
+  expect(updated.recurrence).toBe("ANNUAL");
+});
+
+it("refuses ANNUAL recurrence for a VIDEO course", async () => {
+  const { manager } = await seed();
+  const course = await createCourse({ title: "Video", kind: "VIDEO" }, manager.id);
+  await expect(updateCourse(course.id, { title: "Video", recurrence: "ANNUAL" }, manager.id)).rejects.toBeInstanceOf(LearningValidationError);
+});

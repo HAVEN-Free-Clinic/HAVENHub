@@ -421,7 +421,12 @@ export default async function PersonCompliancePage({ params }: PageProps) {
             <ul className="divide-y divide-border-subtle rounded-lg border border-border">
               {courses.map((c) => (
                 <li key={c.id} className="flex items-center justify-between px-4 py-3">
-                  <span className="text-sm font-medium text-foreground">{c.title}</span>
+                  <span className="text-sm font-medium text-foreground">
+                    {c.title}
+                    {!c.countsForClearance && (
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">Not required to volunteer</span>
+                    )}
+                  </span>
                   <Badge
                     tone={
                       c.status === "COMPLETE" ? "success" : c.status === "IN_PROGRESS" ? "warning" : "default"

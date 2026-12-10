@@ -1,4 +1,5 @@
-import { requirePermission } from "@/platform/auth/session";
+import { notFound } from "next/navigation";
+import { requireModuleAccess } from "@/platform/auth/session";
 import { can } from "@/platform/rbac/engine";
 import { PageHeader } from "@/platform/ui/page-header";
 import { Button } from "@/platform/ui/button";
@@ -10,6 +11,7 @@ import { Select } from "@/platform/ui/select";
 import { Table, THead, TR, TH, TD } from "@/platform/ui/table";
 import { Pagination } from "@/platform/ui/pagination";
 import { listCoursesForDashboard, getCourseCompletion } from "@/modules/learning/services/dashboard";
+import { LearningAuthError } from "@/modules/learning/services/errors";
 import { DateOnly } from "@/platform/dates/display";
 import { resetCourseProgressAction } from "./actions";
 
@@ -18,9 +20,21 @@ export default async function LearningDashboardPage({
 }: {
   searchParams: Promise<{ course?: string; page?: string }>;
 }) {
-  const person = await requirePermission("learning.view_progress");
-  const canManage = await can(person.personId, "learning.manage_courses");
+  // Two kinds of viewer: learning.view_progress sees every course and every
+  // department; an active director sees only the courses that let directors
+  // see completion, for their own department(s) (listCoursesForDashboard and
+  // getCourseCompletion enforce that, this page just follows). Anyone else,
+  // or a director with no such course, gets a 404 as before.
+  const person = await requireModuleAccess("learning");
+  const [canViewAll, canManage] = await Promise.all([
+    can(person.personId, "learning.view_progress"),
+    can(person.personId, "learning.manage_courses"),
+  ]);
   const courses = await listCoursesForDashboard(person.personId);
+  if (!canViewAll && courses.length === 0) notFound();
+  const description = canViewAll
+    ? "Who has completed each course, by department."
+    : "Who in your department has completed each course.";
 
   if (courses.length === 0) {
     return (
@@ -45,7 +59,14 @@ export default async function LearningDashboardPage({
 
   const sp = await searchParams;
   const selected = sp.course ?? courses[0]?.id;
-  const rows = selected ? await getCourseCompletion(selected, person.personId) : [];
+  let rows: Awaited<ReturnType<typeof getCourseCompletion>> = [];
+  try {
+    rows = selected ? await getCourseCompletion(selected, person.personId) : [];
+  } catch (err) {
+    // A ?course= the viewer may not see (another department's, say).
+    if (err instanceof LearningAuthError) notFound();
+    throw err;
+  }
   // Bound the rendered table: a full clinic roster can be hundreds of learners,
   // each emitting a Reset form. Page in-memory (the sorted roster is one bounded
   // query) so the DOM stays small, mirroring the master-compliance view.
@@ -56,7 +77,7 @@ export default async function LearningDashboardPage({
 
   return (
     <>
-      <PageHeader title="Course completion" description="Who has completed each course, by department." />
+      <PageHeader title="Course completion" description={description} />
       <div className="mt-6 max-w-3xl space-y-4">
         <NavForm className="flex items-center gap-2 text-sm">
           <label htmlFor="course">Course</label>

@@ -114,11 +114,15 @@ export default async function EditCoursePage({
               </Field>
               <Field
                 label="Recurrence"
-                hint="Takes effect next term, not immediately. Volunteers already complete this term keep their status; the retake starts next term."
+                hint="Retake each term takes effect next term: people already complete this term keep their status. Retake every 12 months counts each person's pass for a year from the day they passed, then the course is due for them again."
               >
                 <Select name="recurrence" defaultValue={course.recurrence} className="max-w-xs">
                   <option value="ONCE">Complete once, cleared forever</option>
                   <option value="PER_TERM">Retake each term</option>
+                  {/* SCORM only; updateCourse refuses it for VIDEO. */}
+                  {(!isVideo || course.recurrence === "ANNUAL") && (
+                    <option value="ANNUAL">Retake every 12 months from completion</option>
+                  )}
                 </Select>
               </Field>
               <Checkbox name="isActive" defaultChecked={course.isActive} label="Active" />
@@ -146,6 +150,18 @@ export default async function EditCoursePage({
                   <option value="VOLUNTEERS">Volunteers only</option>
                 </Select>
               </Field>
+              <Checkbox
+                name="countsForClearance"
+                defaultChecked={course.countsForClearance}
+                label="Counts toward clearance"
+                hint="Untick for a skill check that should not stop anyone from volunteering. People it is assigned to can still take it and see their score, but it never blocks onboarding or the schedule."
+              />
+              <Checkbox
+                name="directorsSeeCompletion"
+                defaultChecked={course.directorsSeeCompletion}
+                label="Directors of these departments can see who passed"
+                hint="They see this course's completion list for their own department only."
+              />
               {/* Visible legend: this card's title is "Assignment" and it holds
                   three unrelated controls, so the department list earns its own
                   name on screen as well as in the accessibility tree. */}

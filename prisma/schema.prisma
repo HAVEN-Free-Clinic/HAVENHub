@@ -3743,6 +3743,18 @@ model Course {
   /// course to PER_TERM takes effect from the next term; current-term
   /// clearances stand.
   recurrence       CourseRecurrence   @default(ONCE)
+  /// True (default): a course assigned to someone is part of their learning
+  /// requirement, so until they finish it they are not onboarded or cleared and
+  /// cannot be scheduled. False: the course is still assigned and listed for
+  /// them, and they can take and retake it, but it never blocks onboarding,
+  /// clearance, the schedule builder or the Epic roll-up. For a skill check
+  /// that gates one task rather than volunteering at all (the CLIA tests: an
+  /// untrained member still volunteers, just does not do point of care testing).
+  countsForClearance     Boolean    @default(true)
+  /// When true, an active director of a department this course is assigned to
+  /// can see the course's completion list for THEIR department(s) only, without
+  /// learning.view_progress (which shows every course and every department).
+  directorsSeeCompletion Boolean    @default(false)
   /// Ordering in the catalog / management list.
   position         Int                @default(0)
   /// Launch file from imsmanifest.xml (e.g. "index.html"). Null = no package uploaded yet (draft).
@@ -3781,6 +3793,10 @@ enum CourseAudience {
 enum CourseRecurrence {
   ONCE
   PER_TERM
+  /// A completion counts for 12 months from its completedAt, then the course is
+  /// due again. Per person, so members trained at different times come due at
+  /// different times. SCORM courses only (see services/courses.ts).
+  ANNUAL
 }
 
 model CourseDepartment {

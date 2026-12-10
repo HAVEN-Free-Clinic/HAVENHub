@@ -95,23 +95,40 @@ export function kindMatchesAudience(kind: Track, audience: CourseAudience): bool
 }
 
 /**
- * Split a batch of courses' ids by whether their progress lookup must be scoped
- * to a term. PER_TERM courses go in `perTermIds` (a caller must filter by the
- * relevant termId); ONCE courses go in `onceIds` and stay unscoped, preserving
- * today's behavior (a completion counts forever). Shared so every progress
- * reader (getMyCourses, loadClearanceMap, ...) applies the exact same
- * recurrence rule instead of each re-deriving it and risking drift between
- * the checklist and the schedule builder's clearance map.
+ * Split a batch of courses' ids by how their progress lookup is scoped.
+ * PER_TERM courses go in `perTermIds` (a caller must filter by the relevant
+ * termId); ONCE courses go in `onceIds` and stay unscoped, preserving today's
+ * behavior (a completion counts forever). ANNUAL courses go in `annualIds`:
+ * read unscoped like ONCE, but a caller must also select completedAt and
+ * resolve the status with annualStatus (engine/annual.ts), since a completion
+ * older than 12 months no longer counts. Shared so every progress reader
+ * (getMyCourses, loadClearanceMap, ...) applies the exact same recurrence rule
+ * instead of each re-deriving it and risking drift between the checklist and
+ * the schedule builder's clearance map.
  */
 export function splitByRecurrence<T extends { id: string; recurrence: CourseRecurrence }>(
   courses: T[]
-): { onceIds: string[]; perTermIds: string[] } {
+): { onceIds: string[]; perTermIds: string[]; annualIds: string[] } {
   const onceIds: string[] = [];
   const perTermIds: string[] = [];
+  const annualIds: string[] = [];
   for (const c of courses) {
-    (c.recurrence === "PER_TERM" ? perTermIds : onceIds).push(c.id);
+    if (c.recurrence === "PER_TERM") perTermIds.push(c.id);
+    else if (c.recurrence === "ANNUAL") annualIds.push(c.id);
+    else onceIds.push(c.id);
   }
-  return { onceIds, perTermIds };
+  return { onceIds, perTermIds, annualIds };
+}
+
+/**
+ * The courses that make up the learning requirement: an assigned course with
+ * countsForClearance off is still the member's to take, but finishing it (or
+ * not) never decides whether they are onboarded or cleared. Every gate reader
+ * (getOnboardingStatus through getMyCourses, and loadClearanceMap) narrows by
+ * this one rule so the member's checklist and the schedule builder agree.
+ */
+export function coursesRequiredForClearance<T extends { countsForClearance: boolean }>(courses: T[]): T[] {
+  return courses.filter((c) => c.countsForClearance);
 }
 
 /**

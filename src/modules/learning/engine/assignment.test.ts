@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { courseHasContent, coursesForMember, coursesSatisfiableInTerm, kindMatchesAudience, splitByRecurrence, toAssignable, type AssignableCourse, type MemberMembership } from "./assignment";
+import { courseHasContent, coursesForMember, coursesRequiredForClearance, coursesSatisfiableInTerm, kindMatchesAudience, splitByRecurrence, toAssignable, type AssignableCourse, type MemberMembership } from "./assignment";
 
 const course = (over: Partial<AssignableCourse> & { id: string }): AssignableCourse => ({
   isActive: true,
@@ -104,11 +104,28 @@ it("splitByRecurrence buckets PER_TERM and ONCE ids separately, defaulting anyth
     { id: "b", recurrence: "PER_TERM" as const },
     { id: "c", recurrence: "PER_TERM" as const },
   ];
-  expect(splitByRecurrence(list)).toEqual({ onceIds: ["a"], perTermIds: ["b", "c"] });
+  expect(splitByRecurrence(list)).toEqual({ onceIds: ["a"], perTermIds: ["b", "c"], annualIds: [] });
+});
+
+it("splitByRecurrence puts ANNUAL ids in their own bucket, never in onceIds", () => {
+  const list = [
+    { id: "a", recurrence: "ONCE" as const },
+    { id: "y", recurrence: "ANNUAL" as const },
+    { id: "t", recurrence: "PER_TERM" as const },
+  ];
+  expect(splitByRecurrence(list)).toEqual({ onceIds: ["a"], perTermIds: ["t"], annualIds: ["y"] });
+});
+
+it("coursesRequiredForClearance drops courses that do not count toward clearance", () => {
+  const list = [
+    { id: "req", countsForClearance: true },
+    { id: "opt", countsForClearance: false },
+  ];
+  expect(coursesRequiredForClearance(list).map((c) => c.id)).toEqual(["req"]);
 });
 
 it("splitByRecurrence returns empty buckets for an empty course list", () => {
-  expect(splitByRecurrence([])).toEqual({ onceIds: [], perTermIds: [] });
+  expect(splitByRecurrence([])).toEqual({ onceIds: [], perTermIds: [], annualIds: [] });
 });
 
 it("kindMatchesAudience maps plural audiences to singular kinds", () => {

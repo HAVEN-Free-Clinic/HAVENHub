@@ -7,11 +7,78 @@ import { recomputeTrainingStanding } from "@/platform/training/standing";
 import { deriveStatus } from "../engine/status";
 import { LearningAuthError, LearningValidationError } from "./errors";
 import { audienceToKind, courseHasContent } from "../engine/assignment";
+import { currentAnnualRow } from "../engine/annual";
+import { resolveProgressTermId } from "./enrollment";
 
 async function requireViewer(actorId: string): Promise<void> {
   if (!(await can(actorId, "learning.view_progress"))) {
     throw new LearningAuthError("You do not have permission to view training progress.");
   }
+}
+
+/** A course a director may see completion for, and which of its departments. */
+export type DirectorCompletionCourse = { id: string; title: string; departmentIds: string[] };
+
+/**
+ * The courses an active director can see the completion list for without
+ * learning.view_progress: courses with directorsSeeCompletion on that are
+ * assigned to a department they direct this term. departmentIds is the overlap
+ * (every department they direct, for an assignToAll course), and is the only
+ * part of the roster they are shown.
+ *
+ * Built only from what the course is assigned to and the viewer's own DIRECTOR
+ * memberships, so a director of one department can never reach another
+ * department's list, and a volunteer reaches nothing.
+ */
+export async function directorCompletionCourses(viewerId: string): Promise<DirectorCompletionCourse[]> {
+  const term = await getActiveTerm();
+  if (!term) return [];
+  const directed = (
+    await prisma.termMembership.findMany({
+      where: { personId: viewerId, termId: term.id, kind: "DIRECTOR", status: "ACTIVE" },
+      select: { departmentId: true },
+    })
+  ).map((m) => m.departmentId);
+  if (directed.length === 0) return [];
+  const courses = await prisma.course.findMany({
+    where: {
+      isActive: true,
+      directorsSeeCompletion: true,
+      makeupForCycleId: null,
+      OR: [{ assignToAll: true }, { departments: { some: { departmentId: { in: directed } } } }],
+    },
+    orderBy: { position: "asc" },
+    select: {
+      id: true,
+      title: true,
+      kind: true,
+      scormEntryHref: true,
+      videoReady: true,
+      assignToAll: true,
+      departments: { select: { departmentId: true } },
+    },
+  });
+  return courses
+    .filter((c) => courseHasContent(c))
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      departmentIds: c.assignToAll
+        ? directed
+        : c.departments.map((d) => d.departmentId).filter((id) => directed.includes(id)),
+    }));
+}
+
+/**
+ * Which departments of a course's roster the viewer may see: every one
+ * ("ALL") with learning.view_progress, the overlap with the departments they
+ * direct when the course lets directors see completion, otherwise none (throws).
+ */
+async function completionScope(courseId: string, viewerId: string): Promise<"ALL" | string[]> {
+  if (await can(viewerId, "learning.view_progress")) return "ALL";
+  const course = (await directorCompletionCourses(viewerId)).find((c) => c.id === courseId);
+  if (!course) throw new LearningAuthError("You do not have permission to view training progress.");
+  return course.departmentIds;
 }
 
 export type CompletionRow = {
@@ -28,7 +95,7 @@ export type CompletionRow = {
 /** For one course: every active member of an assigned department in the active
  *  term, with their SCORM completion status + score. assignToAll covers all depts. */
 export async function getCourseCompletion(courseId: string, viewerId: string): Promise<CompletionRow[]> {
-  await requireViewer(viewerId);
+  const scope = await completionScope(courseId, viewerId);
   // findUnique (not ...OrThrow): the course id comes from the user-editable
   // ?course= param, so an unknown id must yield an empty table, not a 500.
   const course = await prisma.course.findUnique({
@@ -51,9 +118,11 @@ export async function getCourseCompletion(courseId: string, viewerId: string): P
   const term = await getActiveTerm();
   if (!term) return [];
 
-  const deptFilter = course.assignToAll
-    ? {}
-    : { departmentId: { in: course.departments.map((d) => d.departmentId) } };
+  const assignedDepts = course.assignToAll ? null : course.departments.map((d) => d.departmentId);
+  // A director's view is cut down to the departments they direct (completionScope).
+  const visibleDepts =
+    scope === "ALL" ? assignedDepts : assignedDepts ? assignedDepts.filter((id) => scope.includes(id)) : scope;
+  const deptFilter = visibleDepts == null ? {} : { departmentId: { in: visibleDepts } };
   const kind = audienceToKind(course.audience);
 
   const memberships = await prisma.termMembership.findMany({
@@ -87,7 +156,23 @@ export async function getCourseCompletion(courseId: string, viewerId: string): P
     // Same defect and same fix as loadClearanceMap (audit 14, L4).
     orderBy: [{ completedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
   });
-  const byPerson = new Map(progressRows.map((p) => [p.personId, p]));
+  // ANNUAL: each person's rows are resolved to the one that describes them now
+  // (a pass from the last 12 months, else an open attempt), the same rule
+  // getMyCourses and loadClearanceMap apply. A person whose last pass has run
+  // out reads as not started: the course is due for them again.
+  let byPerson: Map<string, (typeof progressRows)[number]>;
+  if (course.recurrence === "ANNUAL") {
+    const grouped = new Map<string, typeof progressRows>();
+    for (const p of progressRows) grouped.set(p.personId, [...(grouped.get(p.personId) ?? []), p]);
+    const now = new Date();
+    byPerson = new Map();
+    for (const [personId, rows] of grouped) {
+      const current = currentAnnualRow(rows, now);
+      if (current) byPerson.set(personId, current);
+    }
+  } else {
+    byPerson = new Map(progressRows.map((p) => [p.personId, p]));
+  }
 
   // De-duplicate by personId so multi-dept memberships don't double-list a learner.
   const seen = new Set<string>();
@@ -193,6 +278,13 @@ export async function resetCourseProgress(personId: string, courseId: string, ac
     const term = await getActiveTerm();
     if (!term) throw new LearningValidationError("No active term to reset progress against.");
     termFilter = { termId: term.id };
+  } else if (course?.recurrence === "ANNUAL") {
+    // Reset the attempt that describes the person now (their pass from the last
+    // 12 months, or their open attempt), leaving older, expired passes on the
+    // record for the same reason PER_TERM keeps prior terms.
+    const term = await getActiveTerm();
+    if (!term) throw new LearningValidationError("No active term to reset progress against.");
+    termFilter = { termId: await resolveProgressTermId(prisma, personId, courseId, "ANNUAL", term.id) };
   }
   // Delete every progress record in one transaction (mirrors the ingest-time
   // resetProgress reset) so we never leave an orphaned course rollup or per-SCO
@@ -225,6 +317,11 @@ export async function resetCourseProgress(personId: string, courseId: string, ac
  *  are assigned to no one (per the package-less gate), so offering them would only
  *  surface an empty completion table. */
 export async function listCoursesForDashboard(viewerId: string): Promise<{ id: string; title: string }[]> {
+  // A director without learning.view_progress sees only the courses that let
+  // directors see completion, for departments they direct.
+  if (!(await can(viewerId, "learning.view_progress"))) {
+    return (await directorCompletionCourses(viewerId)).map(({ id, title }) => ({ id, title }));
+  }
   await requireViewer(viewerId);
   return prisma.course.findMany({
     where: {

@@ -42,7 +42,8 @@ export async function updateCourseAction(formData: FormData): Promise<void> {
   const person = await requirePermission("learning.manage_courses");
   const id = String(formData.get("courseId"));
   const rawRecurrence = String(formData.get("recurrence") ?? "ONCE");
-  const recurrence: CourseRecurrence = rawRecurrence === "PER_TERM" ? "PER_TERM" : "ONCE";
+  const recurrence: CourseRecurrence =
+    rawRecurrence === "PER_TERM" || rawRecurrence === "ANNUAL" ? rawRecurrence : "ONCE";
   // A blank/whitespace title throws LearningValidationError from updateCourse. Route
   // it back to the edit page as ?error= (inline Alert) rather than crashing the page
   // to the (app) error boundary, which discarded the manager's other edits (#85).
@@ -75,7 +76,19 @@ export async function setAssignmentAction(formData: FormData): Promise<void> {
   const departmentIds = formData.getAll("departmentIds").map(String);
   const raw = String(formData.get("audience") ?? "EVERYONE");
   const audience: CourseAudience = raw === "DIRECTORS" || raw === "VOLUNTEERS" ? raw : "EVERYONE";
-  await setCourseAssignment(courseId, { departmentIds, assignToAll: formData.get("assignToAll") === "on", audience }, person.personId);
+  await setCourseAssignment(
+    courseId,
+    {
+      departmentIds,
+      assignToAll: formData.get("assignToAll") === "on",
+      audience,
+      // Both checkboxes are always on this form, so an absent value means the
+      // manager unticked it.
+      countsForClearance: formData.get("countsForClearance") === "on",
+      directorsSeeCompletion: formData.get("directorsSeeCompletion") === "on",
+    },
+    person.personId
+  );
   revalidatePath(`/learning/manage/${courseId}`);
   // Same reason as updateCourseAction above: the assignment picker redraws
   // identically, so "Save assignment" reported nothing at all. Its own `saved`

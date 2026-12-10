@@ -7,6 +7,7 @@ import { captureEvent, flushEvents } from "@/platform/posthog/capture";
 import { activeTermGroup } from "@/platform/posthog/groups";
 import { ASSIGNABLE_COURSE_SELECT, coursesForMember, coursesSatisfiableInTerm, splitByRecurrence, toAssignable, type MemberMembership } from "../engine/assignment";
 import { deriveStatus, rollupStatus } from "../engine/status";
+import { annualStatus, isAnnualCompletionCurrent, isExpiredAnnualCompletion } from "../engine/annual";
 import type { ScoEntry } from "../engine/manifest";
 import { LearningAuthError, LearningValidationError } from "./errors";
 
@@ -118,8 +119,15 @@ type ProgressClient = typeof prisma | TransactionClient;
  * learner permanently. The migration now gives every row a term and the column is
  * NOT NULL, so there is nothing to skip and the filter is no longer expressible.
  *
+ * ANNUAL: keep writing the row that holds the person's current attempt (a
+ * completion still inside its 12 months, else an attempt that was never
+ * finished), so reopening a passed course does not fork a new row. Once every
+ * completion has expired and nothing is open, the next attempt starts fresh in
+ * the active term, which is what makes the course due again and lets the
+ * player open it clean.
+ *
  * Falls back to the active term when no matching row exists yet (the first-ever
- * commit, either recurrence). Never returns null: the caller has already confirmed an
+ * commit, any recurrence). Never returns null: the caller has already confirmed an
  * active term exists (isCourseAssignedTo requires one to authorize), so this never
  * hands back a term-less key, which would stop protecting the per-term unique
  * constraint the moment it was used to write a row (see schema notes on termId).
@@ -135,6 +143,18 @@ export async function resolveProgressTermId(
   activeTerm: string
 ): Promise<string> {
   if (recurrence === "PER_TERM") return activeTerm;
+  if (recurrence === "ANNUAL") {
+    const rows = await client.courseProgress.findMany({
+      where: { personId, courseId },
+      select: { termId: true, completedAt: true },
+      orderBy: [{ completedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+    });
+    const now = new Date();
+    const current = rows.find((r) => r.completedAt != null && isAnnualCompletionCurrent(r.completedAt, now));
+    if (current) return current.termId;
+    const open = rows.find((r) => r.completedAt == null);
+    return open?.termId ?? activeTerm;
+  }
   // A ONCE course keeps writing whichever row already exists, so its single
   // pre-migration row never fragments across terms. There is at most one, and
   // the unique index guarantees it now that termId is NOT NULL.
@@ -172,6 +192,12 @@ export type MyCourseRow = {
    * member actually reads while taking the courses, silently went without it.
    */
   recurrence: CourseRecurrence;
+  /**
+   * False for a course that is assigned but never blocks clearance. The
+   * onboarding learning step only counts the courses where this is true (see
+   * coursesRequiredForClearance); /learning lists both and badges these.
+   */
+  countsForClearance: boolean;
 };
 
 export async function getMyCourses(personId: string, termId?: string): Promise<MyCourseRow[]> {
@@ -180,7 +206,7 @@ export async function getMyCourses(personId: string, termId?: string): Promise<M
   const assigned = await prisma.course.findMany({
     where: { id: { in: ids } },
     orderBy: { position: "asc" },
-    select: { id: true, title: true, description: true, recurrence: true },
+    select: { id: true, title: true, description: true, recurrence: true, countsForClearance: true },
   });
 
   // A PER_TERM course is only satisfiable in the ACTIVE term, because that is the
@@ -201,16 +227,20 @@ export async function getMyCourses(personId: string, termId?: string): Promise<M
   // term), so a PER_TERM course's status agrees with which term this call is
   // actually answering assignment for -- including a next-term checklist call, not
   // just the live term.
-  const { onceIds, perTermIds } = splitByRecurrence(courses);
+  //
+  // ANNUAL courses read every row unscoped and resolve them with annualStatus,
+  // which only counts a completion from the last 12 months.
+  const { onceIds, perTermIds, annualIds } = splitByRecurrence(courses);
   const progress = await prisma.courseProgress.findMany({
     where: {
       personId,
       OR: [
         ...(onceIds.length ? [{ courseId: { in: onceIds } }] : []),
         ...(perTermIds.length && resolvedTermId ? [{ courseId: { in: perTermIds }, termId: resolvedTermId }] : []),
+        ...(annualIds.length ? [{ courseId: { in: annualIds } }] : []),
       ],
     },
-    select: { courseId: true, lessonStatus: true },
+    select: { courseId: true, lessonStatus: true, completedAt: true },
     // A ONCE course is read unscoped, so it can see more than one row: a course
     // toggled to PER_TERM, run for a term or two, then toggled back leaves a row
     // per term behind. The Map below is last-wins, so without a deterministic
@@ -219,12 +249,23 @@ export async function getMyCourses(personId: string, termId?: string): Promise<M
     orderBy: [{ completedAt: { sort: "asc", nulls: "first" } }],
   });
   const byCourse = new Map(progress.map((p) => [p.courseId, p]));
+  const now = new Date();
   return courses.map((c) => {
     const p = byCourse.get(c.id);
-    const status: LearnerStatus = !p
-      ? "NOT_STARTED"
-      : deriveStatus(p.lessonStatus).status;
-    return { id: c.id, title: c.title, description: c.description, status, recurrence: c.recurrence };
+    const status: LearnerStatus =
+      c.recurrence === "ANNUAL"
+        ? annualStatus(progress.filter((r) => r.courseId === c.id), now)
+        : !p
+          ? "NOT_STARTED"
+          : deriveStatus(p.lessonStatus).status;
+    return {
+      id: c.id,
+      title: c.title,
+      description: c.description,
+      status,
+      recurrence: c.recurrence,
+      countsForClearance: c.countsForClearance,
+    };
   });
 }
 
@@ -266,20 +307,33 @@ export async function getCourseForLearner(personId: string, courseId: string): P
   // on the write-side rollup (persistScoCmi's SCO findMany), reopened here on the
   // read side that feeds the player instead of the gate.
   const activeTerm = await activeTermId();
-  const termFilter = course.recurrence === "PER_TERM" && activeTerm ? { termId: activeTerm } : {};
-
-  const scoRows = await prisma.scoProgress.findMany({ where: { personId, courseId, ...termFilter } });
-  const byId = new Map(scoRows.map((r) => [r.scoId, r]));
+  // ANNUAL reads exactly the row the next commit will write (the current
+  // attempt; see resolveProgressTermId), so the player resumes a still-valid
+  // pass and opens an expired one clean.
+  let termFilter: { termId?: string } = {};
+  if (course.recurrence === "PER_TERM" && activeTerm) termFilter = { termId: activeTerm };
+  else if (course.recurrence === "ANNUAL" && activeTerm) {
+    termFilter = { termId: await resolveProgressTermId(prisma, personId, courseId, "ANNUAL", activeTerm) };
+  }
 
   const rollup = await prisma.courseProgress.findFirst({
     where: { personId, courseId, ...termFilter },
-    select: { status: true },
+    select: { status: true, completedAt: true },
     // Unscoped for ONCE, so more than one row can match after a PER_TERM
     // round trip. Prefer the completed one rather than whichever the planner
     // happens to return.
     orderBy: [{ completedAt: { sort: "desc", nulls: "last" } }],
   });
-  const status: LearnerStatus = !rollup ? "NOT_STARTED" : (rollup.status as LearnerStatus);
+  // An ANNUAL completion that ran out in the very term it was earned (only a
+  // term longer than 12 months allows it) leaves the resolved row holding the
+  // old pass. Hand the player nothing from it: seeding the package with a
+  // "passed" status would re-latch the old pass on the first autocommit.
+  // persistScoCmi clears that row when the new attempt first saves.
+  const staleAnnual = course.recurrence === "ANNUAL" && isExpiredAnnualCompletion(rollup, new Date());
+
+  const scoRows = staleAnnual ? [] : await prisma.scoProgress.findMany({ where: { personId, courseId, ...termFilter } });
+  const byId = new Map(scoRows.map((r) => [r.scoId, r]));
+  const status: LearnerStatus = !rollup || staleAnnual ? "NOT_STARTED" : (rollup.status as LearnerStatus);
 
   return {
     id: course.id,
@@ -416,6 +470,21 @@ export async function persistScoCmi(
     // never touch a prior term's rows, which is what lets it reopen instead of
     // auto-completing from stale ScoProgress rows the moment it recurs.
     const termId = await resolveProgressTermId(tx, personId, courseId, course.recurrence, activeTerm);
+
+    // ANNUAL, same-term expiry (see getCourseForLearner): the resolved row still
+    // holds a pass that no longer counts, and the completion latch below would
+    // keep it forever. Start this attempt clean by clearing that term's rows
+    // first. Never reached for a pass that still counts, or for ONCE/PER_TERM.
+    if (course.recurrence === "ANNUAL") {
+      const resolvedRow = await tx.courseProgress.findUnique({
+        where: { personId_courseId_termId: { personId, courseId, termId } },
+        select: { completedAt: true },
+      });
+      if (isExpiredAnnualCompletion(resolvedRow, new Date())) {
+        await tx.scoProgress.deleteMany({ where: { personId, courseId, termId } });
+        await tx.courseProgress.deleteMany({ where: { personId, courseId, termId } });
+      }
+    }
 
     // 1. Upsert this SCO's state (untrusted TEXT fields bounded before they hit the row).
     const existingSco = await tx.scoProgress.findUnique({

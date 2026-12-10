@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { requirePersonSession } from "@/platform/auth/session";
 import { getMyCourses } from "@/modules/learning/services/enrollment";
+import { coursesRequiredForClearance } from "@/modules/learning/engine/assignment";
 import { AssignedCourseCard } from "@/modules/learning/components/assigned-course-card";
 import { getOnboardingStatus } from "@/modules/onboarding/services/onboarding";
 import { getAccessTerm } from "@/platform/terms/access-term";
@@ -18,7 +19,9 @@ export default async function OnboardingLearningPage() {
 
   // The same term the learning task above was computed for (getAccessTerm).
   const term = await getAccessTerm(person.personId);
-  const courses = await getMyCourses(person.personId, term?.id);
+  // The step is made of the courses that count toward clearance, so those are
+  // what this list shows. The rest stay on /learning once the member is in.
+  const courses = coursesRequiredForClearance(await getMyCourses(person.personId, term?.id));
 
   return (
     <OnboardingStepShell

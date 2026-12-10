@@ -53,6 +53,12 @@ export async function updateCourse(id: string, input: CourseInput, actorId: stri
   if (!title) throw new LearningValidationError("Course title is required.");
   const existing = await prisma.course.findUnique({ where: { id } });
   if (!existing) throw new LearningValidationError("Course not found.");
+  // ANNUAL is SCORM only. A VIDEO course latches each section's pass in the
+  // term it was earned, and nothing would reopen those sections when a pass
+  // runs out, so a yearly VIDEO course could leave someone unable to retake it.
+  if (input.recurrence === "ANNUAL" && existing.kind === "VIDEO") {
+    throw new LearningValidationError("Retake every 12 months is only available for SCORM courses.");
+  }
   const course = await prisma.course.update({
     where: { id },
     data: {
@@ -74,12 +80,28 @@ export async function updateCourse(id: string, input: CourseInput, actorId: stri
 
 export async function setCourseAssignment(
   courseId: string,
-  input: { departmentIds: string[]; assignToAll: boolean; audience: CourseAudience },
+  input: {
+    departmentIds: string[];
+    assignToAll: boolean;
+    audience: CourseAudience;
+    /** Omitted leaves the existing value alone. */
+    countsForClearance?: boolean;
+    /** Omitted leaves the existing value alone. */
+    directorsSeeCompletion?: boolean;
+  },
   actorId: string
 ): Promise<void> {
   await requireManager(actorId);
   await prisma.$transaction(async (tx) => {
-    await tx.course.update({ where: { id: courseId }, data: { assignToAll: input.assignToAll, audience: input.audience } });
+    await tx.course.update({
+      where: { id: courseId },
+      data: {
+        assignToAll: input.assignToAll,
+        audience: input.audience,
+        countsForClearance: input.countsForClearance ?? undefined,
+        directorsSeeCompletion: input.directorsSeeCompletion ?? undefined,
+      },
+    });
     await tx.courseDepartment.deleteMany({ where: { courseId } });
     if (input.departmentIds.length > 0) {
       await tx.courseDepartment.createMany({

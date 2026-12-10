@@ -13,6 +13,7 @@ import { SetBreadcrumbLeaf } from "@/platform/ui/breadcrumb-context";
 import { buttonClasses } from "@/platform/ui/button";
 import { getActiveTerm } from "@/platform/terms/active-term";
 import { changeRequestHref } from "@/modules/learning/engine/change-request";
+import { directorCompletionCourses } from "@/modules/learning/services/dashboard";
 
 /**
  * Directors get a "Request a change" link on every course they can open, so a
@@ -26,11 +27,22 @@ async function isActiveDirector(personId: string): Promise<boolean> {
   return n > 0;
 }
 
-function RequestChangeLink({ title }: { title: string }) {
+/**
+ * A director's header actions: Request a change, plus "See who has passed"
+ * when this course lets its departments' directors see completion.
+ */
+function DirectorActions({ courseId, title, canSeeResults }: { courseId: string; title: string; canSeeResults: boolean }) {
   return (
-    <Link href={changeRequestHref(title)} className={buttonClasses("outline", "md")}>
-      Request a change
-    </Link>
+    <div className="flex flex-wrap gap-2">
+      {canSeeResults && (
+        <Link href={`/learning/dashboard?course=${courseId}`} className={buttonClasses("outline", "md")}>
+          See who has passed
+        </Link>
+      )}
+      <Link href={changeRequestHref(title)} className={buttonClasses("outline", "md")}>
+        Request a change
+      </Link>
+    </div>
   );
 }
 
@@ -45,6 +57,7 @@ export default async function LearningCoursePage({
   const kind = (await prisma.course.findUnique({ where: { id: courseId }, select: { kind: true } }))?.kind;
   if (!kind) notFound();
   const director = await isActiveDirector(person.personId);
+  const canSeeResults = director && (await directorCompletionCourses(person.personId)).some((c) => c.id === courseId);
 
   if (kind === "VIDEO") {
     let course;
@@ -72,7 +85,9 @@ export default async function LearningCoursePage({
         <PageHeader
           title={course.title}
           description={course.description ?? undefined}
-          action={director ? <RequestChangeLink title={course.title} /> : undefined}
+          action={
+          director ? <DirectorActions courseId={course.id} title={course.title} canSeeResults={canSeeResults} /> : undefined
+        }
         />
         <div className="mt-6">
           <VideoCoursePlayer course={course} />
@@ -95,7 +110,9 @@ export default async function LearningCoursePage({
       <PageHeader
         title={course.title}
         description={course.description ?? undefined}
-        action={director ? <RequestChangeLink title={course.title} /> : undefined}
+        action={
+          director ? <DirectorActions courseId={course.id} title={course.title} canSeeResults={canSeeResults} /> : undefined
+        }
       />
       <div className="mt-6 space-y-4">
         {course.scos.length > 0 ? (

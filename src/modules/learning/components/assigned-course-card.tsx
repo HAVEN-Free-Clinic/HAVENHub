@@ -33,6 +33,8 @@ export function AssignedCourseCard({ course, href }: { course: MyCourseRow; href
           <span className="font-medium text-foreground">{course.title}</span>
           <div className="flex items-center gap-2">
             {course.recurrence === "PER_TERM" && <Badge>Retake each term</Badge>}
+            {course.recurrence === "ANNUAL" && <Badge>Retake every 12 months</Badge>}
+            {!course.countsForClearance && <Badge>Not required to volunteer</Badge>}
             <Badge tone={course.status === "COMPLETE" ? "success" : "default"}>
               {STATUS_LABEL[course.status]}
             </Badge>

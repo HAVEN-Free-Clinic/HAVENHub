@@ -276,3 +276,55 @@ describe("loadClearanceMap", () => {
     expect(farSummary.missing).toContain("hipaa");
   });
 });
+
+describe("course settings: counts toward clearance, and every 12 months", () => {
+  async function setup(course: { countsForClearance?: boolean; recurrence?: "ONCE" | "ANNUAL" }) {
+    const term = await activeTerm();
+    const dept = await prisma.department.create({ data: { code: "SRHD", name: "SRHD" } });
+    const person = await memberWithProfile("Ada", dept.id, term.id);
+    await validCert(person.id);
+    const c = await prisma.course.create({
+      data: {
+        title: "CLIA",
+        scormEntryHref: "index.html",
+        countsForClearance: course.countsForClearance ?? true,
+        recurrence: course.recurrence ?? "ONCE",
+        departments: { create: [{ departmentId: dept.id }] },
+      },
+    });
+    return { term, person, course: c };
+  }
+
+  it("an unfinished course that counts toward clearance blocks, in both the batch map and the checklist", async () => {
+    const { term, person } = await setup({ countsForClearance: true });
+    const summary = (await loadClearanceMap([person.id], term.id)).get(person.id)!;
+    expect(summary.cleared).toBe(false);
+    expect(summary.missing).toContain("learning");
+    const single = await getOnboardingStatus(person.id);
+    expect(single.tasks.find((t) => t.key === "learning")!.state).toBe("INCOMPLETE");
+  });
+
+  it("an unfinished course that does not count toward clearance never blocks", async () => {
+    const { term, person } = await setup({ countsForClearance: false });
+    const summary = (await loadClearanceMap([person.id], term.id)).get(person.id)!;
+    expect(summary.cleared).toBe(true);
+    expect(summary.missing).not.toContain("learning");
+    const single = await getOnboardingStatus(person.id);
+    expect(single.tasks.find((t) => t.key === "learning")!.state).toBe("NOT_REQUIRED");
+    expect(single.cleared).toBe(true);
+  });
+
+  it("an ANNUAL course clears on a recent pass and blocks again once the pass is over 12 months old", async () => {
+    const { term, person, course } = await setup({ recurrence: "ANNUAL" });
+    const passedAt = new Date("2026-06-01T12:00:00Z");
+    await prisma.courseProgress.create({
+      data: { personId: person.id, courseId: course.id, termId: term.id, status: "COMPLETE", lessonStatus: "completed", completedAt: passedAt },
+    });
+
+    const soon = (await loadClearanceMap([person.id], term.id, new Date("2026-08-01T12:00:00Z"))).get(person.id)!;
+    expect(soon.tasks.find((t) => t.key === "learning")!.state).toBe("COMPLETE");
+
+    const later = (await loadClearanceMap([person.id], term.id, new Date("2027-06-02T12:00:00Z"))).get(person.id)!;
+    expect(later.tasks.find((t) => t.key === "learning")!.state).toBe("INCOMPLETE");
+  });
+});

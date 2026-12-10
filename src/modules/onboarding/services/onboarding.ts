@@ -9,6 +9,7 @@ import { effectiveComplianceStatus } from "@/platform/compliance/rules";
 import { listMyCertificates } from "@/modules/my-info/services/my-info";
 import { requiredTrainingTracks, resolveTrainingProgress } from "@/modules/recruitment/services/training";
 import { getMyCourses } from "@/modules/learning/services/enrollment";
+import { coursesRequiredForClearance } from "@/modules/learning/engine/assignment";
 import { getMyEhsStatus } from "@/platform/ehs/services/my-ehs";
 import {
   deriveProfileTaskState,
@@ -128,7 +129,10 @@ export async function computeOnboardingForTerm(
     ...trainingEntries,
     // learning/ehs are now computed for `term` (see doc comment above), so they
     // are included for every term the member is on, live or next.
-    buildTask("learning", deriveLearningTaskState(courses)),
+    // Only the courses that count toward clearance make up the step; one with
+    // countsForClearance off is still the member's to take, from /learning, but
+    // never holds up onboarding. loadClearanceMap applies the same filter.
+    buildTask("learning", deriveLearningTaskState(coursesRequiredForClearance(courses))),
     buildTask("ehs", deriveEhsTaskState(ehsItems)),
   ].filter((e): e is Entry => e !== null);
 

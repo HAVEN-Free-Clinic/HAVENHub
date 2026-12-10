@@ -6,6 +6,7 @@ import { getActiveTerm } from "@/platform/terms/active-term";
 import {
   ASSIGNABLE_COURSE_SELECT,
   coursesForMember,
+  coursesRequiredForClearance,
   coursesSatisfiableInTerm,
   splitByRecurrence,
   toAssignable,
@@ -13,6 +14,7 @@ import {
   type MemberMembership,
 } from "@/modules/learning/engine/assignment";
 import { deriveStatus } from "@/modules/learning/engine/status";
+import { annualStatus, type ProgressFacts } from "@/modules/learning/engine/annual";
 import {
   deriveProfileTaskState,
   deriveHipaaTaskState,
@@ -43,9 +45,10 @@ export type ClearanceSummary = {
  * IN_PROGRESS nuance the checklist shows is irrelevant to gating), which is why it does not
  * count quiz attempts. Every input personId is present in the result.
  *
- * `now` (optional) is the reference time for HIPAA cert expiry; it defaults to the
- * current time. Callers that evaluate clearance "as of" a specific moment (e.g. the
- * schedule builder passing a test/clinic reference time) thread it through here.
+ * `now` (optional) is the reference time for HIPAA cert expiry and for when an
+ * ANNUAL course's completion runs out; it defaults to the current time. Callers
+ * that evaluate clearance "as of" a specific moment (e.g. the schedule builder
+ * passing a test/clinic reference time) thread it through here.
  */
 export async function loadClearanceMap(
   personIds: string[],
@@ -90,7 +93,7 @@ export async function loadClearanceMap(
       }),
       prisma.course.findMany({
         where: { isActive: true },
-        select: { ...ASSIGNABLE_COURSE_SELECT, recurrence: true },
+        select: { ...ASSIGNABLE_COURSE_SELECT, recurrence: true, countsForClearance: true },
       }),
       loadEhsItemsMap(termId),
     ]);
@@ -132,7 +135,15 @@ export async function loadClearanceMap(
   // and every member read as permanently "not cleared" on the schedule builder's
   // banner and in the Epic roll-up. getMyCourses applies the identical rule, which
   // is what keeps this map and a member's own checklist agreeing (audit 14, L1).
-  const satisfiableCourses = coursesSatisfiableInTerm(activeCourses, activeTerm?.id === termId);
+  //
+  // Courses with countsForClearance off are left out here entirely: this map
+  // only answers whether someone is cleared, and those courses never decide
+  // that. getMyCourses carries the flag and getOnboardingStatus applies the same
+  // filter, so the member's checklist agrees.
+  const satisfiableCourses = coursesRequiredForClearance(
+    coursesSatisfiableInTerm(activeCourses, activeTerm?.id === termId)
+  );
+  const annualAt = now ?? new Date();
 
   const assignable: AssignableCourse[] = satisfiableCourses.map(toAssignable);
   const activeCourseIds = assignable.map((c) => c.id);
@@ -142,7 +153,12 @@ export async function loadClearanceMap(
   // diverge from getMyCourses/getOnboardingStatus: this map feeds the schedule
   // builder's clearance banner, and the whole reason learning carries a termId at
   // all is so that banner and a member's own checklist agree for a given term.
-  const { onceIds, perTermIds } = splitByRecurrence(satisfiableCourses);
+  //
+  // ANNUAL courses are read unscoped like ONCE (any term's row may hold the
+  // current completion) and resolved per person with annualStatus, which drops a
+  // completion older than 12 months as of `now`.
+  const { onceIds, perTermIds, annualIds } = splitByRecurrence(satisfiableCourses);
+  const annualSet = new Set(annualIds);
   const progressRows = activeCourseIds.length
     ? await prisma.courseProgress.findMany({
         where: {
@@ -150,9 +166,10 @@ export async function loadClearanceMap(
           OR: [
             ...(onceIds.length ? [{ courseId: { in: onceIds } }] : []),
             ...(perTermIds.length ? [{ courseId: { in: perTermIds }, termId }] : []),
+            ...(annualIds.length ? [{ courseId: { in: annualIds } }] : []),
           ],
         },
-        select: { personId: true, courseId: true, lessonStatus: true },
+        select: { personId: true, courseId: true, lessonStatus: true, completedAt: true },
         // ONCE courses are read UNSCOPED, so one (person, course) can match more
         // than one row: a course toggled to PER_TERM, run for a term or two, then
         // toggled back leaves a row per term behind. The map below is last-wins,
@@ -166,7 +183,16 @@ export async function loadClearanceMap(
       })
     : [];
   const progressByPerson = new Map<string, Map<string, string | null>>();
+  // Every ANNUAL row per (person, course): the last-wins map above cannot say
+  // whether the newest completion has expired, so annualStatus gets them all.
+  const annualByPerson = new Map<string, Map<string, ProgressFacts[]>>();
   for (const p of progressRows) {
+    if (annualSet.has(p.courseId)) {
+      if (!annualByPerson.has(p.personId)) annualByPerson.set(p.personId, new Map());
+      const byCourse = annualByPerson.get(p.personId)!;
+      byCourse.set(p.courseId, [...(byCourse.get(p.courseId) ?? []), p]);
+      continue;
+    }
     if (!progressByPerson.has(p.personId)) progressByPerson.set(p.personId, new Map());
     progressByPerson.get(p.personId)!.set(p.courseId, p.lessonStatus);
   }
@@ -201,7 +227,9 @@ export async function loadClearanceMap(
 
     const assignedIds = coursesForMember({ courses: assignable, memberships: personMemberships });
     const personProgress = progressByPerson.get(personId);
+    const personAnnual = annualByPerson.get(personId);
     const learningCourses = assignedIds.map((id) => {
+      if (annualSet.has(id)) return { status: annualStatus(personAnnual?.get(id) ?? [], annualAt) };
       const ls = personProgress?.get(id);
       const status = ls == null ? ("NOT_STARTED" as const) : deriveStatus(ls).status;
       return { status };

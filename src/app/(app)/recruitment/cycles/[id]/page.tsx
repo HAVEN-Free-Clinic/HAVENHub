@@ -24,7 +24,7 @@ import { can } from "@/platform/rbac/engine";
 import { portalUrl } from "@/modules/recruitment/services/portal-url";
 import { SetBreadcrumb } from "@/platform/ui/breadcrumb-context";
 import { cycleTrail } from "@/modules/recruitment/breadcrumbs";
-import { publishCycleAction, closeCycleAction, reopenCycleAction, archiveCycleAction, unarchiveCycleAction, toggleRenewalsAction, setTrainingCycleAction, updateQuizSettingsAction, setCycleDepartmentsAction, setApplicationWindowAction, createTestCycleAction, deleteTestCycleAction, resyncTestCycleAction, addSampleApplicantsAction, setTestPreviewEmailAction } from "../../actions";
+import { publishCycleAction, closeCycleAction, reopenCycleAction, archiveCycleAction, unarchiveCycleAction, toggleRenewalsAction, setTrainingCycleAction, updateQuizSettingsAction, setCycleDepartmentsAction, setRenewalOnlyDepartmentsAction, setApplicationWindowAction, createTestCycleAction, deleteTestCycleAction, resyncTestCycleAction, addSampleApplicantsAction, setTestPreviewEmailAction } from "../../actions";
 import { Alert } from "@/platform/ui/alert";
 import { ConfirmButton } from "@/platform/ui/confirm-button";
 import { PageHeader } from "@/platform/ui/page-header";
@@ -33,6 +33,8 @@ import { SubmitButton } from "@/platform/ui/submit-button";
 import { prisma } from "@/platform/db";
 import { MultiCombobox } from "@/platform/ui/multi-combobox";
 import { Card } from "@/platform/ui/card";
+import { Checkbox } from "@/platform/ui/checkbox";
+import { renewalOnlyIn } from "@/modules/recruitment/engine/renewal-only";
 import { FormActions, FormRow, RowField } from "@/platform/ui/form";
 import { SectionHeader } from "@/platform/ui/section-header";
 import { EmptyState } from "@/platform/ui/empty-state";
@@ -404,6 +406,55 @@ export default async function CycleOverviewPage({ params }: PageProps) {
           </form>
         )}
       </Card>
+
+      {cycle.departments.length > 0 && (
+        <Card className="space-y-3">
+          <SectionHeader>Returning members only</SectionHeader>
+          <p className="text-sm text-muted-foreground">
+            Check a department that is renewing its current members and not taking anyone new. Its current
+            members can still renew into it, but new applicants and transfers will not see it in the department
+            choice. Applications already submitted are not changed.
+          </p>
+          {renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments).length > 0 && !cycle.acceptsRenewals && (
+            <Alert tone="warning">
+              The renewal branch is off, so nobody can apply to a returning-only department. Turn on the renewal
+              branch below so current members can renew.
+            </Alert>
+          )}
+          {(cycle.status !== "DRAFT" && cycle.status !== "OPEN") || !canManage || cycle.isTest ? (
+            <div className="flex flex-wrap gap-2">
+              {renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments).length === 0 ? (
+                <EmptyState inline>Every department is open to new applicants.</EmptyState>
+              ) : (
+                renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments).map((c) => (
+                  <span key={c} className="rounded-lg border border-border px-2 py-1 text-sm text-foreground">{c}</span>
+                ))
+              )}
+            </div>
+          ) : (
+            <form action={setRenewalOnlyDepartmentsAction.bind(null, id)} className="space-y-3">
+              <fieldset className="grid gap-1 sm:grid-cols-2">
+                <legend className="sr-only">Departments that take returning members only</legend>
+                {cycle.departments.map((c) => {
+                  const name = deptOptions.find((d) => d.code === c)?.name;
+                  return (
+                    <Checkbox
+                      key={c}
+                      name="renewalOnly"
+                      value={c}
+                      label={name ? `${name} (${c})` : c}
+                      defaultChecked={cycle.renewalOnlyDepartments.includes(c)}
+                    />
+                  );
+                })}
+              </fieldset>
+              <FormActions>
+                <SubmitButton size="sm" variant="outline" pendingLabel="Saving…">Save returning-only departments</SubmitButton>
+              </FormActions>
+            </form>
+          )}
+        </Card>
+      )}
 
       {canManage && (cycle.status === "DRAFT" || cycle.status === "OPEN") && (
         <Card className="space-y-3">

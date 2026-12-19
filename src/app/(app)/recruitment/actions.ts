@@ -9,7 +9,7 @@ import { isUniqueConstraintError, prisma } from "@/platform/db";
 import { runAction } from "@/platform/actions";
 import {
   createCycle, publishCycle, closeCycle, reopenCycle, archiveCycle, unarchiveCycle, setAcceptsRenewals,
-  setApplicationWindow, setCycleDepartments, CyclePublishError,
+  setApplicationWindow, setCycleDepartments, setRenewalOnlyDepartments, CyclePublishError,
 } from "@/modules/recruitment/services/cycles";
 import { setTrainingCycle, updateQuizSettings, TrainingStateError } from "@/modules/recruitment/services/training";
 import { RecruitmentAuthError } from "@/modules/recruitment/services/review";
@@ -148,6 +148,17 @@ export async function setCycleDepartmentsAction(cycleId: string, formData: FormD
     throw err;
   }
   redirect(`/recruitment/cycles/${cycleId}?${warn ? `deptwarn=${encodeURIComponent(warn)}` : "deptsaved=1"}`);
+}
+
+export async function setRenewalOnlyDepartmentsAction(cycleId: string, formData: FormData) {
+  const person = await requirePermission("recruitment.manage_cycles");
+  const codes = formData.getAll("renewalOnly").map(String).map((d) => d.trim()).filter(Boolean);
+  await runAction({
+    work: () => setRenewalOnlyDepartments(cycleId, codes, person.personId),
+    domainErrors: [CyclePublishError],
+    errorRedirect: (m) => `/recruitment/cycles/${cycleId}?error=${encodeURIComponent(m)}`,
+    revalidate: `/recruitment/cycles/${cycleId}`,
+  });
 }
 
 export async function setApplicationWindowAction(cycleId: string, formData: FormData) {

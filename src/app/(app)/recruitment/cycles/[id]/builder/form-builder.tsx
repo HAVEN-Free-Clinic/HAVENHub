@@ -16,6 +16,7 @@ import { CYCLE_STATUS_LABELS } from "@/modules/recruitment/components/status-bad
 
 export function FormBuilder({
   cycleId, cycleTitle, editable, status, departments, departmentNames, subcommittees, sections, acceptsRenewals,
+  newApplicantDepartments,
 }: {
   cycleId: string;
   cycleTitle: string;
@@ -30,6 +31,9 @@ export function FormBuilder({
   subcommittees: { id: string; name: string }[];
   sections: BuilderSection[];
   acceptsRenewals: boolean;
+  // The departments a new applicant can pick (the cycle's departments minus any
+  // that take returning members only). Defaults to every department.
+  newApplicantDepartments?: string[];
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -116,6 +120,7 @@ export function FormBuilder({
         departmentNames={departmentNames}
         subcommittees={subcommittees}
         acceptsRenewals={acceptsRenewals}
+        newApplicantDepartments={newApplicantDepartments}
         cycleTitle={cycleTitle}
       />
     </div>

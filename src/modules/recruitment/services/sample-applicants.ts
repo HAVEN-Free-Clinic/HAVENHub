@@ -32,6 +32,7 @@ import { LANGUAGES_FIELD_KEY, languageCodeFromAnswer } from "@/platform/language
 import { answersForConditions, isFieldVisible, mergeDepartmentAnswer } from "../engine/field-visibility";
 import { isSectionVisible } from "../engine/visibility";
 import { departmentRankCount } from "../engine/department-choice";
+import { openToNewApplicants } from "../engine/renewal-only";
 import { renderCycleEmail } from "../email/render";
 
 export const SAMPLE_APPLICANT_COUNT = 20;
@@ -243,6 +244,12 @@ export async function addSampleApplicants(cycleId: string, actorId: string): Pro
   }
 
   const depts = cycle.departments;
+  // New applicants and transfers rank only departments open to new people;
+  // a returning-only department gets renewals and nobody else.
+  const openDepts = openToNewApplicants(depts, cycle.renewalOnlyDepartments);
+  if (openDepts.length === 0 && !cycle.acceptsRenewals) {
+    throw new SampleApplicantsError("Every department takes returning members only, so turn on the renewal branch first.");
+  }
   const autoRoute = new Set(
     (
       await prisma.department.findMany({
@@ -263,20 +270,32 @@ export async function addSampleApplicants(cycleId: string, actorId: string): Pro
     // transfer needs a second department to be coming from.
     let type: ApplicantType = cycle.acceptsRenewals ? p.type : "NEW";
     if (type === "TRANSFER" && depts.length < 2) type = "NEW";
+    // With every department returning-only, everyone in the sample is a renewal.
+    if (type !== "RENEWAL" && openDepts.length === 0) type = "RENEWAL";
 
-    const first = depts[i % depts.length];
+    // The pool this applicant chooses from: any department for a renewal, only
+    // the open ones for anyone new.
+    const pool = type === "RENEWAL" ? depts : openDepts;
+    const first = pool[i % pool.length];
     // As many ranked choices as the form's department field asks for (1 unless
     // it sets validation.rankCount), so the sample answer matches what a real
     // applicant could have submitted. A renewal keeps its one department.
     const deptRankCount = departmentRankCount(deptField?.validation);
     // A transfer leaves one department out of its ranking to be coming from.
-    const choiceCount = Math.min(deptRankCount, type === "TRANSFER" ? depts.length - 1 : depts.length);
+    const choiceCount = Math.max(1, Math.min(deptRankCount, type === "TRANSFER" ? Math.min(pool.length, depts.length - 1) : pool.length));
     const departmentChoices =
       type === "RENEWAL"
         ? [first]
-        : Array.from({ length: choiceCount }, (_, k) => depts[(i + k) % depts.length]);
+        : Array.from({ length: choiceCount }, (_, k) => pool[(i + k) % pool.length]);
     const deptAnswer = deptRankCount > 1 ? departmentChoices : first;
-    const transferFromDepartments = type === "TRANSFER" ? [depts[(i + choiceCount) % depts.length]] : [];
+    // Coming from a department the transfer did not rank: the next one round
+    // the list, as before, unless returning-only departments put that one in
+    // its ranking.
+    const nextRound = depts[(i + choiceCount) % depts.length];
+    const transferFromDepartments =
+      type === "TRANSFER"
+        ? [departmentChoices.includes(nextRound) ? (depts.find((d) => !departmentChoices.includes(d)) ?? nextRound) : nextRound]
+        : [];
     const email = sampleEmail(p, cycleId);
 
     // Build answers section by section, then drop any answer whose question

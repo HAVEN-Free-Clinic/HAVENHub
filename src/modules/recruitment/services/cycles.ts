@@ -393,7 +393,9 @@ export async function setCycleDepartments(
   const removed = cycle.departments.filter((c) => !next.includes(c));
 
   const { updated, removedWithApplicants } = await prisma.$transaction(async (tx) => {
-    const updatedCycle = await tx.recruitmentCycle.update({ where: { id }, data: { departments: next } });
+    // A department taken out of the cycle cannot stay renewal-only.
+    const renewalOnlyDepartments = cycle.renewalOnlyDepartments.filter((c) => next.includes(c));
+    const updatedCycle = await tx.recruitmentCycle.update({ where: { id }, data: { departments: next, renewalOnlyDepartments } });
 
     // Computed inside the transaction (not before it) so a concurrent application
     // submission can't slip in between the count and the delete below and have
@@ -452,4 +454,49 @@ export async function setCycleDepartments(
   // config is re-applied, not just the list.
   await syncTestRunsOf(id);
   return { cycle: updated, removedWithApplicants };
+}
+
+/** Mark which of a cycle's departments take returning members only. Their
+ *  current members renew into them through the renewal branch; new applicants
+ *  and transfers cannot choose them (see engine/renewal-only.ts). Every code must
+ *  already be one of the cycle's departments. Allowed on a draft or open cycle,
+ *  like the renewal branch itself, and never on a test run, which follows the
+ *  real cycle. Applications already submitted are left as they are. */
+export async function setRenewalOnlyDepartments(
+  id: string,
+  departmentCodes: string[],
+  actorId: string,
+): Promise<RecruitmentCycle> {
+  const cycle = await prisma.recruitmentCycle.findUnique({ where: { id } });
+  if (!cycle) throw new CyclePublishError("Cycle not found.");
+  if (cycle.status !== "DRAFT" && cycle.status !== "OPEN") {
+    throw new CyclePublishError("Returning-only departments can only be changed on a draft or open cycle.");
+  }
+  const locked = await testRunLockMessage(id);
+  if (locked) throw new CyclePublishError(locked);
+
+  const next: string[] = [];
+  for (const raw of departmentCodes) {
+    const code = raw.trim();
+    if (!code || next.includes(code)) continue;
+    if (!cycle.departments.includes(code)) {
+      throw new CyclePublishError(`${code} is not one of this cycle's departments.`);
+    }
+    next.push(code);
+  }
+  // Kept in the cycle's own department order so the list reads the same way
+  // everywhere it is shown.
+  const ordered = cycle.departments.filter((c) => next.includes(c));
+
+  const updated = await prisma.recruitmentCycle.update({ where: { id }, data: { renewalOnlyDepartments: ordered } });
+  await recordAudit({
+    actorPersonId: actorId,
+    action: "recruitment.cycle_set_renewal_only_departments",
+    entityType: "RecruitmentCycle",
+    entityId: id,
+    before: { renewalOnlyDepartments: cycle.renewalOnlyDepartments },
+    after: { renewalOnlyDepartments: ordered },
+  });
+  await syncTestRunsOf(id);
+  return updated;
 }

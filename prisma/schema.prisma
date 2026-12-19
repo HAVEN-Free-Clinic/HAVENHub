@@ -2677,6 +2677,11 @@ model RecruitmentCycle {
   opensAt              DateTime?
   closesAt             DateTime?
   departments          String[]
+  /// Departments in this cycle that take returning members only: their current
+  /// members can renew into them, but new applicants and transfers cannot pick
+  /// them. Always a subset of departments. Empty means every department is open
+  /// to everyone, which is how every cycle behaved before this existed.
+  renewalOnlyDepartments String[]  @default([])
   acceptsRenewals      Boolean     @default(false)
   decisionsReleasedAt  DateTime?
   isTermTraining       Boolean     @default(false)

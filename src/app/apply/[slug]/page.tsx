@@ -13,6 +13,7 @@ import { fieldDerivation } from "@/modules/recruitment/engine/haven-history";
 import { resolveAvailabilityOptions } from "@/modules/recruitment/templates/clinic-dates";
 import { openClinicDates } from "@/platform/attendings/open-clinic-date";
 import { departmentChoiceOptions, resolveSectionTitle } from "@/modules/recruitment/templates/department-options";
+import { openToNewApplicants, renewalOnlyIn } from "@/modules/recruitment/engine/renewal-only";
 import type { ApplicantType } from "@/modules/recruitment/engine/visibility";
 import { getSupportContact } from "@/platform/branding/support";
 import { SupportLink } from "@/platform/branding/support-link";
@@ -117,7 +118,12 @@ export default async function ApplyPage({ params, searchParams }: { params: Prom
   const departmentRows = cycle.departments.length
     ? await prisma.department.findMany({ where: { code: { in: cycle.departments } }, select: { code: true, name: true } })
     : [];
+  // Every cycle department, for labels: the renewal picker and the review step
+  // name a returning member's department even when it takes renewals only.
   const departmentOptions = departmentChoiceOptions(cycle.departments, departmentRows);
+  // The picker new applicants and transfers rank from leaves out departments
+  // that take returning members only; renewals pick their own department.
+  const newApplicantDepartmentOptions = departmentChoiceOptions(openToNewApplicants(cycle.departments, cycle.renewalOnlyDepartments), departmentRows);
 
   const def = {
     slug: cycle.publicSlug,
@@ -125,10 +131,11 @@ export default async function ApplyPage({ params, searchParams }: { params: Prom
     track: cycle.track,
     acceptsRenewals: cycle.acceptsRenewals,
     departments: cycle.departments,
+    renewalOnlyDepartments: renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments),
     subcommittees,
     sections: sections.map((s) => ({
       id: s.id, title: resolveSectionTitle(s, departmentRows), description: s.description, appliesTo: s.appliesTo, departmentCode: s.departmentCode,
-      fields: s.fields.map((f) => ({ key: f.key, label: f.label, helpText: f.helpText, type: f.type, required: f.required, options: f.type === "DEPARTMENT_CHOICE" ? departmentOptions : ((f.options as { value: string; label: string }[] | null) ?? null), validation: (f.validation as Record<string, unknown> | null) ?? null, visibleWhen: f.visibleWhen ?? null })),
+      fields: s.fields.map((f) => ({ key: f.key, label: f.label, helpText: f.helpText, type: f.type, required: f.required, options: f.type === "DEPARTMENT_CHOICE" ? newApplicantDepartmentOptions : ((f.options as { value: string; label: string }[] | null) ?? null), validation: (f.validation as Record<string, unknown> | null) ?? null, visibleWhen: f.visibleWhen ?? null })),
     })),
   };
 

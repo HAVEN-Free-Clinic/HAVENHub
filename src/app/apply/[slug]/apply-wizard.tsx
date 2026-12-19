@@ -33,6 +33,9 @@ type Def = {
   track: "VOLUNTEER" | "DIRECTOR";
   acceptsRenewals: boolean;
   departments: string[];
+  // Departments renewing their current members only this cycle. Named on the
+  // Getting started step so new applicants know why they cannot choose them.
+  renewalOnlyDepartments?: string[];
   subcommittees: { id: string; name: string }[];
   sections: WizardSection[];
 };
@@ -599,6 +602,15 @@ export function ApplyWizard({
 
                 {ineligibleNote && termNotUp.length === 0 && (
                   <Alert tone="warning">We do not see a current {roleNoun} membership for your account, so we have set you up as a new applicant. Your name and email are filled in below.</Alert>
+                )}
+
+                {(def.renewalOnlyDepartments?.length ?? 0) > 0 && (
+                  <Alert tone="info">
+                    {def.renewalOnlyDepartments!.map(departmentLabel).join(", ")}{" "}
+                    {def.renewalOnlyDepartments!.length === 1 ? "is" : "are"} only renewing current {roleNoun}s this cycle and{" "}
+                    {def.renewalOnlyDepartments!.length === 1 ? "is" : "are"} not taking new applicants. If you are a current{" "}
+                    {roleNoun} there, choose the returning option to renew.
+                  </Alert>
                 )}
 
                 {applicantType === "RENEWAL" && signedIn && eligible && (

@@ -18,12 +18,16 @@ import { ROW_WIDTH } from "@/platform/ui/form";
 import { useNavFilter } from "@/platform/ui/nav-form";
 
 export const LANGUAGE_FILTER_OPTIONS = [
-  { value: "", label: "All language reviews" },
+  { value: "", label: "All applicants" },
+  { value: "spanish", label: "Speaks Spanish" },
+  { value: "spanish_dual", label: "Speaks Spanish + interpreting dual option" },
   { value: "awaiting", label: "Awaiting assessment" },
   { value: "assessed", label: "Assessed" },
 ] as const;
 
-export function LanguageFilter() {
+/** `assessments`: offer the verdict filters too. Only true on a roster in the
+ *  interpreting lane, where there are verdicts to filter on. */
+export function LanguageFilter({ assessments = true }: { assessments?: boolean } = {}) {
   const searchParams = useSearchParams();
   const navFilter = useNavFilter();
   const value = searchParams.get("language") ?? "";
@@ -40,8 +44,8 @@ export function LanguageFilter() {
   return (
     <div className={ROW_WIDTH.control}>
       <Field label="Language">
-        <Select aria-label="Filter by language assessment" value={value} onChange={(e) => onChange(e.target.value)}>
-          {LANGUAGE_FILTER_OPTIONS.map((o) => (
+        <Select aria-label="Filter by language" value={value} onChange={(e) => onChange(e.target.value)}>
+          {LANGUAGE_FILTER_OPTIONS.filter((o) => assessments || (o.value !== "awaiting" && o.value !== "assessed")).map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>

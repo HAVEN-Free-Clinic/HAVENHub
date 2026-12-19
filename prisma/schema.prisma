@@ -2682,6 +2682,9 @@ model RecruitmentCycle {
   /// them. Always a subset of departments. Empty means every department is open
   /// to everyone, which is how every cycle behaved before this existed.
   renewalOnlyDepartments String[]  @default([])
+  /// The renewal-only departments that still take transfers from members of
+  /// other HAVEN departments. Always a subset of renewalOnlyDepartments.
+  transferOpenDepartments String[] @default([])
   acceptsRenewals      Boolean     @default(false)
   decisionsReleasedAt  DateTime?
   isTermTraining       Boolean     @default(false)

@@ -152,9 +152,20 @@ export async function setCycleDepartmentsAction(cycleId: string, formData: FormD
 
 export async function setRenewalOnlyDepartmentsAction(cycleId: string, formData: FormData) {
   const person = await requirePermission("recruitment.manage_cycles");
-  const codes = formData.getAll("renewalOnly").map(String).map((d) => d.trim()).filter(Boolean);
+  // One select per department: "open", "transfers" (renewals and transfers, no
+  // brand-new applicants) or "renewals" (renewals only).
+  const codes: string[] = [];
+  const transferCodes: string[] = [];
+  for (const [key, raw] of formData.entries()) {
+    if (!key.startsWith("mode_")) continue;
+    const code = key.slice("mode_".length).trim();
+    const mode = String(raw);
+    if (!code) continue;
+    if (mode === "renewals" || mode === "transfers") codes.push(code);
+    if (mode === "transfers") transferCodes.push(code);
+  }
   await runAction({
-    work: () => setRenewalOnlyDepartments(cycleId, codes, person.personId),
+    work: () => setRenewalOnlyDepartments(cycleId, codes, person.personId, transferCodes),
     domainErrors: [CyclePublishError],
     errorRedirect: (m) => `/recruitment/cycles/${cycleId}?error=${encodeURIComponent(m)}`,
     revalidate: `/recruitment/cycles/${cycleId}`,

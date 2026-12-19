@@ -1452,3 +1452,35 @@ it("rejects a TRANSFER into a returning-only department", async () => {
   expect(err).toBeInstanceOf(SubmissionValidationError);
   expect((err as SubmissionValidationError).fieldErrors).toHaveProperty("1st_choice_department");
 });
+
+it("accepts a TRANSFER into a returning-only department that takes transfers", async () => {
+  const { cycle } = await openVolunteerCycle();
+  await prisma.recruitmentCycle.update({
+    where: { id: cycle.id },
+    data: { renewalOnlyDepartments: ["MDIC"], transferOpenDepartments: ["MDIC"] },
+  });
+  const person = await makeVolunteer("SRHD");
+  const app = await submitApplication("apply-v", {
+    applicantType: "TRANSFER",
+    answers: { first_name: "Tf", last_name: "Ok", email: "tfok@yale.edu", "1st_choice_department": "MDIC" },
+    files: {},
+    sessionPersonId: person.id,
+    sessionEmail: "tfok@yale.edu",
+  });
+  expect(app.applicantType).toBe("TRANSFER");
+  expect(app.departmentChoices).toEqual(["MDIC"]);
+});
+
+it("still rejects a NEW applicant for a department that takes only renewals and transfers", async () => {
+  const { cycle } = await openVolunteerCycle();
+  await prisma.recruitmentCycle.update({
+    where: { id: cycle.id },
+    data: { renewalOnlyDepartments: ["MDIC"], transferOpenDepartments: ["MDIC"] },
+  });
+  const err = await submitApplication("apply-v", {
+    applicantType: "NEW",
+    answers: { first_name: "Nw", last_name: "No", email: "nwno@yale.edu", "1st_choice_department": "MDIC" },
+    files: {},
+  }).catch((e) => e);
+  expect(err).toBeInstanceOf(SubmissionValidationError);
+});

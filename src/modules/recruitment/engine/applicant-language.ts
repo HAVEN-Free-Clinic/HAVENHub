@@ -17,6 +17,8 @@
  * object literals, like its sibling roster engines.
  */
 
+import { SPANISH } from "@/platform/languages/catalog";
+
 /** One language's standing verdict, reduced to what a roster cell renders. */
 export type RosterLanguageVerdict = {
   /** Lowercase code, matching PersonLanguage.language. */
@@ -77,7 +79,14 @@ export function languageScoreOf(status: RosterLanguageStatus): number | null {
   return scores.length > 0 ? Math.max(...scores) : null;
 }
 
-export const LANGUAGE_FILTER_VALUES = ["awaiting", "assessed"] as const;
+/**
+ * awaiting / assessed: the interpreting department's verdicts (above).
+ * spanish: the applicant said on their application that they speak Spanish, at
+ * any level. spanish_dual: that, and they also checked the interpreting dual
+ * option. Both read what the applicant claimed, not a verdict, so a reviewer can
+ * narrow a long roster to the Spanish speakers before anyone is assessed.
+ */
+export const LANGUAGE_FILTER_VALUES = ["awaiting", "assessed", "spanish", "spanish_dual"] as const;
 export type LanguageFilterValue = (typeof LANGUAGE_FILTER_VALUES)[number];
 
 /** Reads the roster's `language` query param, or null for no filter, so a
@@ -100,9 +109,30 @@ export function filterApplicantsByLanguage<T>(
   apps: T[],
   statusOf: (app: T) => RosterLanguageStatus,
   filter: LanguageFilterValue | null,
+  claimsOf?: (app: T) => ApplicantLanguageClaims,
 ): T[] {
   if (!filter) return apps;
+  if (filter === "spanish" || filter === "spanish_dual") {
+    // Without the applicant's own answers there is nothing to filter on, so
+    // the roster stays whole rather than going empty.
+    if (!claimsOf) return apps;
+    return apps.filter((a) => {
+      const claims = claimsOf(a);
+      if (!claims.languagesClaimed.includes(SPANISH)) return false;
+      return filter === "spanish" || claims.dualRoleDepartments.includes(INTERPRETING_DEPARTMENT);
+    });
+  }
   return apps.filter((a) =>
     filter === "awaiting" ? isAwaitingLanguageAssessment(statusOf(a)) : isLanguageAssessed(statusOf(a)),
   );
 }
+
+/** What the applicant said on the form: the languages they listed and the dual
+ *  options they checked, as hoisted onto Application at submit. */
+export type ApplicantLanguageClaims = {
+  languagesClaimed: readonly string[];
+  dualRoleDepartments: readonly string[];
+};
+
+/** The department behind the interpreting dual option (platform/dual-roles). */
+const INTERPRETING_DEPARTMENT = "INTP";

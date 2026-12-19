@@ -120,3 +120,33 @@ describe("filterApplicantsByLanguage", () => {
     expect(ids(filterApplicantsByLanguage(rows, statusOf, "assessed"))).toEqual(["scored"]);
   });
 });
+
+describe("filterApplicantsByLanguage, what the applicant claimed", () => {
+  const rows = [
+    { id: "es-dual", languagesClaimed: ["es"], dualRoleDepartments: ["INTP"] },
+    { id: "es-only", languagesClaimed: ["es", "zh"], dualRoleDepartments: [] },
+    { id: "zh-dual", languagesClaimed: ["zh"], dualRoleDepartments: ["INTP"] },
+    { id: "es-vadm", languagesClaimed: ["es"], dualRoleDepartments: ["VADM"] },
+    { id: "none", languagesClaimed: [], dualRoleDepartments: [] },
+  ];
+  const statusOf = () => EMPTY_LANGUAGE_STATUS;
+  const claimsOf = (r: (typeof rows)[number]) => r;
+  const ids = (out: typeof rows) => out.map((r) => r.id);
+
+  it("keeps everyone who listed Spanish, whatever else they listed", () => {
+    expect(ids(filterApplicantsByLanguage(rows, statusOf, "spanish", claimsOf))).toEqual(["es-dual", "es-only", "es-vadm"]);
+  });
+
+  it("keeps only Spanish speakers who also checked the interpreting dual option", () => {
+    expect(ids(filterApplicantsByLanguage(rows, statusOf, "spanish_dual", claimsOf))).toEqual(["es-dual"]);
+  });
+
+  it("leaves the roster whole when the claims are not available", () => {
+    expect(ids(filterApplicantsByLanguage(rows, statusOf, "spanish"))).toHaveLength(5);
+  });
+
+  it("reads the new values from the URL", () => {
+    expect(parseLanguageFilter("spanish")).toBe("spanish");
+    expect(parseLanguageFilter("spanish_dual")).toBe("spanish_dual");
+  });
+});

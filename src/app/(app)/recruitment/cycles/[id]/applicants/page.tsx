@@ -223,7 +223,11 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
   const byInfo = infoFilter
     ? byDecision.filter((a) => infoSessions.byApplicationId.get(a.id) === "FLAGGED")
     : byDecision;
-  const byLanguage = filterApplicantsByLanguage(byInfo, (a) => languageStatusFor(a.id), languageFilter);
+  // Assessment filters only mean something on a roster in the interpreting
+  // lane; the Spanish filters read the applicant's own answers and work anywhere.
+  const effectiveLanguageFilter =
+    !language.inLane && (languageFilter === "awaiting" || languageFilter === "assessed") ? null : languageFilter;
+  const byLanguage = filterApplicantsByLanguage(byInfo, (a) => languageStatusFor(a.id), effectiveLanguageFilter, (a) => a);
   // Search last in the chain, on the same rows the count and the pager read, so
   // "3 applicants" is always the number of rows the search actually returned.
   const filtered = filterApplicantsByQuery(filterApplicantsByDepartment(byLanguage, departmentFilter), query);
@@ -267,7 +271,7 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
       query,
       decision: decisionFilter,
       department: departmentFilter,
-      language: languageFilter,
+      language: effectiveLanguageFilter,
       info: infoFilter,
       sort: key,
       dir: nextSortDirection(sort, key),
@@ -344,7 +348,7 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
           </NavForm>
           <DecisionFilter />
           <DepartmentFilter options={departmentOptions} />
-          {language.inLane && <LanguageFilter />}
+          <LanguageFilter assessments={language.inLane} />
           {infoSessions.phase !== "NONE" && <InfoSessionFilter />}
         </FormRow>
         <ResultCount total={filtered.length} noun="applicant" />
@@ -553,7 +557,7 @@ export default async function ApplicantsPage({ params, searchParams }: { params:
             query,
             decision: decisionFilter,
             department: departmentFilter,
-            language: languageFilter,
+            language: effectiveLanguageFilter,
             info: infoFilter,
             sort: sort?.key ?? null,
             dir: sort?.dir ?? null,

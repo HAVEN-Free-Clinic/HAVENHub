@@ -458,8 +458,6 @@ export default async function CycleOverviewPage({ params }: PageProps) {
           )}
         </Card>
       )}
-        </Card>
-      )}
 
       {canManage && (cycle.status === "DRAFT" || cycle.status === "OPEN") && (
         <Card className="space-y-3">

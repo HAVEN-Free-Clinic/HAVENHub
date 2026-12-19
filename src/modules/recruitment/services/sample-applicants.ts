@@ -32,7 +32,7 @@ import { LANGUAGES_FIELD_KEY, languageCodeFromAnswer } from "@/platform/language
 import { answersForConditions, isFieldVisible, mergeDepartmentAnswer } from "../engine/field-visibility";
 import { isSectionVisible } from "../engine/visibility";
 import { departmentRankCount } from "../engine/department-choice";
-import { openToNewApplicants } from "../engine/renewal-only";
+import { openToNewApplicants, openToTransfers } from "../engine/renewal-only";
 import { renderCycleEmail } from "../email/render";
 
 export const SAMPLE_APPLICANT_COUNT = 20;
@@ -247,6 +247,7 @@ export async function addSampleApplicants(cycleId: string, actorId: string): Pro
   // New applicants and transfers rank only departments open to new people;
   // a returning-only department gets renewals and nobody else.
   const openDepts = openToNewApplicants(depts, cycle.renewalOnlyDepartments);
+  const transferDepts = openToTransfers(depts, cycle.renewalOnlyDepartments, cycle.transferOpenDepartments);
   if (openDepts.length === 0 && !cycle.acceptsRenewals) {
     throw new SampleApplicantsError("Every department takes returning members only, so turn on the renewal branch first.");
   }
@@ -271,11 +272,12 @@ export async function addSampleApplicants(cycleId: string, actorId: string): Pro
     let type: ApplicantType = cycle.acceptsRenewals ? p.type : "NEW";
     if (type === "TRANSFER" && depts.length < 2) type = "NEW";
     // With every department returning-only, everyone in the sample is a renewal.
-    if (type !== "RENEWAL" && openDepts.length === 0) type = "RENEWAL";
+    if (type === "TRANSFER" && transferDepts.length === 0) type = "NEW";
+    if (type === "NEW" && openDepts.length === 0) type = "RENEWAL";
 
-    // The pool this applicant chooses from: any department for a renewal, only
-    // the open ones for anyone new.
-    const pool = type === "RENEWAL" ? depts : openDepts;
+    // The pool this applicant chooses from: any department for a renewal, the
+    // open ones for anyone new, and those plus transfer-open ones for a transfer.
+    const pool = type === "RENEWAL" ? depts : type === "TRANSFER" ? transferDepts : openDepts;
     const first = pool[i % pool.length];
     // As many ranked choices as the form's department field asks for (1 unless
     // it sets validation.rankCount), so the sample answer matches what a real

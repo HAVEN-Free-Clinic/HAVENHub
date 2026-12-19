@@ -144,6 +144,7 @@ async function applyFollowedConfig(tx: TransactionClient, source: FollowedSource
       title: `${TEST_TITLE_PREFIX}${source.title}`,
       departments: source.departments,
       renewalOnlyDepartments: source.renewalOnlyDepartments,
+      transferOpenDepartments: source.transferOpenDepartments,
       acceptsRenewals: source.acceptsRenewals,
       quizPassPercent: source.quizPassPercent,
       quizMaxAttempts: source.quizMaxAttempts,

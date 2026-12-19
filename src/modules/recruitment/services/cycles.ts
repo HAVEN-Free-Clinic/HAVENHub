@@ -395,7 +395,8 @@ export async function setCycleDepartments(
   const { updated, removedWithApplicants } = await prisma.$transaction(async (tx) => {
     // A department taken out of the cycle cannot stay renewal-only.
     const renewalOnlyDepartments = cycle.renewalOnlyDepartments.filter((c) => next.includes(c));
-    const updatedCycle = await tx.recruitmentCycle.update({ where: { id }, data: { departments: next, renewalOnlyDepartments } });
+    const transferOpenDepartments = cycle.transferOpenDepartments.filter((c) => renewalOnlyDepartments.includes(c));
+    const updatedCycle = await tx.recruitmentCycle.update({ where: { id }, data: { departments: next, renewalOnlyDepartments, transferOpenDepartments } });
 
     // Computed inside the transaction (not before it) so a concurrent application
     // submission can't slip in between the count and the delete below and have
@@ -456,16 +457,20 @@ export async function setCycleDepartments(
   return { cycle: updated, removedWithApplicants };
 }
 
-/** Mark which of a cycle's departments take returning members only. Their
- *  current members renew into them through the renewal branch; new applicants
- *  and transfers cannot choose them (see engine/renewal-only.ts). Every code must
- *  already be one of the cycle's departments. Allowed on a draft or open cycle,
- *  like the renewal branch itself, and never on a test run, which follows the
- *  real cycle. Applications already submitted are left as they are. */
+/** Mark which of a cycle's departments take no brand-new applicants. Their
+ *  current members renew into them through the renewal branch, and new
+ *  applicants cannot choose them (see engine/renewal-only.ts). Of those,
+ *  `transferCodes` still take transfers from other HAVEN departments; any other
+ *  takes renewals only. Every code must already be one of the cycle's
+ *  departments, and a transfer code must also be marked renewal-only. Allowed on
+ *  a draft or open cycle, like the renewal branch itself, and never on a test
+ *  run, which follows the real cycle. Applications already submitted are left
+ *  as they are. */
 export async function setRenewalOnlyDepartments(
   id: string,
   departmentCodes: string[],
   actorId: string,
+  transferCodes: string[] = [],
 ): Promise<RecruitmentCycle> {
   const cycle = await prisma.recruitmentCycle.findUnique({ where: { id } });
   if (!cycle) throw new CyclePublishError("Cycle not found.");
@@ -487,15 +492,25 @@ export async function setRenewalOnlyDepartments(
   // Kept in the cycle's own department order so the list reads the same way
   // everywhere it is shown.
   const ordered = cycle.departments.filter((c) => next.includes(c));
+  const transfers = [...new Set(transferCodes.map((c) => c.trim()).filter(Boolean))];
+  for (const code of transfers) {
+    if (!ordered.includes(code)) {
+      throw new CyclePublishError(`${code} has to be closed to new applicants before it can be set to take transfers only.`);
+    }
+  }
+  const orderedTransfers = ordered.filter((c) => transfers.includes(c));
 
-  const updated = await prisma.recruitmentCycle.update({ where: { id }, data: { renewalOnlyDepartments: ordered } });
+  const updated = await prisma.recruitmentCycle.update({
+    where: { id },
+    data: { renewalOnlyDepartments: ordered, transferOpenDepartments: orderedTransfers },
+  });
   await recordAudit({
     actorPersonId: actorId,
     action: "recruitment.cycle_set_renewal_only_departments",
     entityType: "RecruitmentCycle",
     entityId: id,
-    before: { renewalOnlyDepartments: cycle.renewalOnlyDepartments },
-    after: { renewalOnlyDepartments: ordered },
+    before: { renewalOnlyDepartments: cycle.renewalOnlyDepartments, transferOpenDepartments: cycle.transferOpenDepartments },
+    after: { renewalOnlyDepartments: ordered, transferOpenDepartments: orderedTransfers },
   });
   await syncTestRunsOf(id);
   return updated;

@@ -13,7 +13,7 @@ import { fieldDerivation } from "@/modules/recruitment/engine/haven-history";
 import { resolveAvailabilityOptions } from "@/modules/recruitment/templates/clinic-dates";
 import { openClinicDates } from "@/platform/attendings/open-clinic-date";
 import { departmentChoiceOptions, resolveSectionTitle } from "@/modules/recruitment/templates/department-options";
-import { openToNewApplicants, renewalOnlyIn } from "@/modules/recruitment/engine/renewal-only";
+import { openToNewApplicants, openToTransfers, renewalOnlyIn, transferOpenIn } from "@/modules/recruitment/engine/renewal-only";
 import type { ApplicantType } from "@/modules/recruitment/engine/visibility";
 import { getSupportContact } from "@/platform/branding/support";
 import { SupportLink } from "@/platform/branding/support-link";
@@ -132,6 +132,11 @@ export default async function ApplyPage({ params, searchParams }: { params: Prom
     acceptsRenewals: cycle.acceptsRenewals,
     departments: cycle.departments,
     renewalOnlyDepartments: renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments),
+    transferOpenDepartments: transferOpenIn(cycle.departments, cycle.renewalOnlyDepartments, cycle.transferOpenDepartments),
+    // A transfer may also pick a renewal-only department that takes transfers,
+    // so the wizard swaps these in for the department question when the
+    // applicant chooses to transfer.
+    transferDepartmentOptions: departmentChoiceOptions(openToTransfers(cycle.departments, cycle.renewalOnlyDepartments, cycle.transferOpenDepartments), departmentRows),
     subcommittees,
     sections: sections.map((s) => ({
       id: s.id, title: resolveSectionTitle(s, departmentRows), description: s.description, appliesTo: s.appliesTo, departmentCode: s.departmentCode,

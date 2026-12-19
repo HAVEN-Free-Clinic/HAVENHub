@@ -36,6 +36,10 @@ type Def = {
   // Departments renewing their current members only this cycle. Named on the
   // Getting started step so new applicants know why they cannot choose them.
   renewalOnlyDepartments?: string[];
+  // The renewal-only departments that still take transfers, and the department
+  // options a transfer chooses from.
+  transferOpenDepartments?: string[];
+  transferDepartmentOptions?: { value: string; label: string }[];
   subcommittees: { id: string; name: string }[];
   sections: WizardSection[];
 };
@@ -610,6 +614,13 @@ export function ApplyWizard({
                     {def.renewalOnlyDepartments!.length === 1 ? "is" : "are"} only renewing current {roleNoun}s this cycle and{" "}
                     {def.renewalOnlyDepartments!.length === 1 ? "is" : "are"} not taking new applicants. If you are a current{" "}
                     {roleNoun} there, choose the returning option to renew.
+                    {(def.transferOpenDepartments?.length ?? 0) > 0 && (
+                      <>
+                        {" "}{def.transferOpenDepartments!.map(departmentLabel).join(", ")}{" "}
+                        {def.transferOpenDepartments!.length === 1 ? "is" : "are"} still open to current {roleNoun}s transferring
+                        from another HAVEN department.
+                      </>
+                    )}
                   </Alert>
                 )}
 
@@ -684,7 +695,9 @@ export function ApplyWizard({
                       </div>
                     ) : (
                       <FieldPreview key={f.key}
-                        f={f.key in derived ? { ...f, helpText: [f.helpText, DERIVED_ANSWER_HINT].filter(Boolean).join("\n") } : f}
+                        f={f.type === "DEPARTMENT_CHOICE" && applicantType === "TRANSFER" && def.transferDepartmentOptions
+                          ? { ...f, options: def.transferDepartmentOptions }
+                          : f.key in derived ? { ...f, helpText: [f.helpText, DERIVED_ANSWER_HINT].filter(Boolean).join("\n") } : f}
                         departments={def.departments} subcommittees={def.subcommittees}
                         fieldError={fieldErrors[f.key]}
                         onValueChange={handleValueChange}

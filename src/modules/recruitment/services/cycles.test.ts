@@ -261,11 +261,24 @@ describe("setRenewalOnlyDepartments", () => {
     await expect(setRenewalOnlyDepartments(cycle.id, ["MDIC"], person.id)).rejects.toBeInstanceOf(CyclePublishError);
   });
 
+  it("saves which closed departments still take transfers", async () => {
+    const { person, cycle } = await makeCycle(["SRHD", "FOOD", "MDIC"]);
+    const updated = await setRenewalOnlyDepartments(cycle.id, ["FOOD", "MDIC"], person.id, ["MDIC"]);
+    expect(updated.renewalOnlyDepartments).toEqual(["FOOD", "MDIC"]);
+    expect(updated.transferOpenDepartments).toEqual(["MDIC"]);
+  });
+
+  it("refuses transfers-only for a department that is still open to everyone", async () => {
+    const { person, cycle } = await makeCycle(["SRHD", "MDIC"]);
+    await expect(setRenewalOnlyDepartments(cycle.id, [], person.id, ["MDIC"])).rejects.toBeInstanceOf(CyclePublishError);
+  });
+
   it("drops a department from the list when it is removed from the cycle", async () => {
     const { person, cycle } = await makeCycle(["SRHD", "FOOD", "MDIC"]);
-    await setRenewalOnlyDepartments(cycle.id, ["FOOD", "MDIC"], person.id);
+    await setRenewalOnlyDepartments(cycle.id, ["FOOD", "MDIC"], person.id, ["MDIC"]);
     const { cycle: updated } = await setCycleDepartments(cycle.id, ["SRHD", "FOOD"], person.id);
     expect(updated.renewalOnlyDepartments).toEqual(["FOOD"]);
+    expect(updated.transferOpenDepartments).toEqual([]);
   });
 });
 

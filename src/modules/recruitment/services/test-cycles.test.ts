@@ -230,9 +230,10 @@ describe("a test run follows the real cycle", () => {
     const source = await realCycle(mgr.id);
     const copy = await createTestCycle(source.id, mgr.id);
     await setCycleDepartments(source.id, ["SRHD", "MDIC"], mgr.id);
-    await setRenewalOnlyDepartments(source.id, ["MDIC"], mgr.id);
+    await setRenewalOnlyDepartments(source.id, ["MDIC"], mgr.id, ["MDIC"]);
     const after = await prisma.recruitmentCycle.findUniqueOrThrow({ where: { id: copy.id } });
     expect(after.renewalOnlyDepartments).toEqual(["MDIC"]);
+    expect(after.transferOpenDepartments).toEqual(["MDIC"]);
     await expect(setRenewalOnlyDepartments(copy.id, [], mgr.id)).rejects.toThrow();
   });
 

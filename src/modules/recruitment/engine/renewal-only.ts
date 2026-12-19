@@ -1,11 +1,15 @@
 /**
- * Departments that take returning members only.
+ * Departments that take no brand-new applicants.
  *
  * A cycle can mark some of its departments as renewal-only: the department is
  * renewing its current members this cycle and is not taking anyone new. Its
  * members still renew into it through the renewal branch, but it is left out of
- * the department choice that new applicants and transfers pick from, and the
- * submit rejects a crafted post that names it.
+ * the department choice new applicants pick from, and the submit rejects a
+ * crafted post that names it.
+ *
+ * A renewal-only department can also be left open to transfers: people who
+ * already volunteer in another HAVEN department and want to move. Those are
+ * listed in transferOpenDepartments, always a subset of the renewal-only list.
  *
  * Client-safe: no server imports.
  */
@@ -19,9 +23,31 @@ export function renewalOnlyIn(departments: readonly string[], renewalOnly: reado
   return [...new Set(renewalOnly)].filter((code) => inCycle.has(code));
 }
 
-/** The departments a new applicant or a transfer may choose, in the cycle's
- *  order: every cycle department except the renewal-only ones. */
+/** The renewal-only departments that still take transfers. */
+export function transferOpenIn(
+  departments: readonly string[],
+  renewalOnly: readonly string[] | null | undefined,
+  transferOpen: readonly string[] | null | undefined,
+): string[] {
+  const closed = new Set(renewalOnlyIn(departments, renewalOnly));
+  return [...new Set(transferOpen ?? [])].filter((code) => closed.has(code));
+}
+
+/** The departments a new applicant may choose, in the cycle's order: every
+ *  cycle department except the renewal-only ones. */
 export function openToNewApplicants(departments: readonly string[], renewalOnly: readonly string[] | null | undefined): string[] {
   const closed = new Set(renewalOnlyIn(departments, renewalOnly));
   return departments.filter((code) => !closed.has(code));
+}
+
+/** The departments a transfer may choose: the ones open to new applicants plus
+ *  the renewal-only ones that still take transfers. */
+export function openToTransfers(
+  departments: readonly string[],
+  renewalOnly: readonly string[] | null | undefined,
+  transferOpen: readonly string[] | null | undefined,
+): string[] {
+  const closed = new Set(renewalOnlyIn(departments, renewalOnly));
+  const reopened = new Set(transferOpenIn(departments, renewalOnly, transferOpen));
+  return departments.filter((code) => !closed.has(code) || reopened.has(code));
 }

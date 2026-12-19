@@ -9,6 +9,7 @@ import { cycleTrail } from "@/modules/recruitment/breadcrumbs";
 import { PageHeader } from "@/platform/ui/page-header";
 import type { DepartmentNameRow } from "@/modules/recruitment/templates/department-options";
 import { FormBuilder } from "./form-builder";
+import { openToNewApplicants } from "@/modules/recruitment/engine/renewal-only";
 import type { BuilderSection } from "./section-card";
 
 export default async function BuilderPage({ params }: { params: Promise<{ id: string }> }) {
@@ -82,6 +83,7 @@ export default async function BuilderPage({ params }: { params: Promise<{ id: st
         subcommittees={subcommittees}
         sections={sections}
         acceptsRenewals={cycle.acceptsRenewals}
+        newApplicantDepartments={openToNewApplicants(cycle.departments, cycle.renewalOnlyDepartments)}
       />
     </PageBody>
   );

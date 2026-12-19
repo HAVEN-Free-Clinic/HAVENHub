@@ -16,6 +16,7 @@ import {
 import { visibleSections, type ApplicantType } from "../engine/visibility";
 import { isFieldVisible, mergeDepartmentAnswer, answersForConditions } from "../engine/field-visibility";
 import { departmentChoicesFromAnswer, departmentRankCount } from "../engine/department-choice";
+import { openToNewApplicants } from "../engine/renewal-only";
 import { derivedAnswers, fieldDerivation } from "../engine/haven-history";
 import { loadHavenHistory } from "./haven-history";
 import { getRenewalContext, resolveReturningPersonId, type SsoClaim } from "./renewal";
@@ -223,7 +224,11 @@ export async function submitApplication(slug: string, input: SubmitInput): Promi
     cycle.sections,
     await openClinicDates({ id: cycle.termId, clinicDates: cycle.term.clinicDates }),
   );
-  const sectionDefs = toSectionDefs(resolvedSections, cycle.departments, input.applicantType);
+  // New applicants and transfers choose from the departments open to new
+  // people; a renewal-only department takes its current members back through the
+  // renewal branch and nobody else.
+  const choosableDepartments = openToNewApplicants(cycle.departments, cycle.renewalOnlyDepartments);
+  const sectionDefs = toSectionDefs(resolvedSections, choosableDepartments, input.applicantType);
 
   // Questions the form answers from the HAVEN record (validation.derive, see
   // engine/haven-history.ts). When we know who is applying, the record's answer
@@ -273,7 +278,7 @@ export async function submitApplication(slug: string, input: SubmitInput): Promi
     // parse runs, so check it here where it is computed rather than trusting the
     // later validation to catch a crafted post.
     if (deptField) {
-      const allowed = new Set(cycle.departments);
+      const allowed = new Set(choosableDepartments);
       if (
         selectedDepartmentCodes.some((d) => !allowed.has(d)) ||
         new Set(selectedDepartmentCodes).size !== selectedDepartmentCodes.length ||

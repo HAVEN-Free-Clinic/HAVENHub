@@ -13,6 +13,7 @@ import { fieldDerivation } from "@/modules/recruitment/engine/haven-history";
 import { resolveAvailabilityOptions } from "@/modules/recruitment/templates/clinic-dates";
 import { openClinicDates } from "@/platform/attendings/open-clinic-date";
 import { departmentChoiceOptions, resolveSectionTitle } from "@/modules/recruitment/templates/department-options";
+import { openToNewApplicants } from "@/modules/recruitment/engine/renewal-only";
 import type { ApplicantType } from "@/modules/recruitment/engine/visibility";
 import { getSupportContact } from "@/platform/branding/support";
 import { SupportLink } from "@/platform/branding/support-link";
@@ -117,7 +118,9 @@ export default async function ApplyPage({ params, searchParams }: { params: Prom
   const departmentRows = cycle.departments.length
     ? await prisma.department.findMany({ where: { code: { in: cycle.departments } }, select: { code: true, name: true } })
     : [];
-  const departmentOptions = departmentChoiceOptions(cycle.departments, departmentRows);
+  // The picker new applicants and transfers rank from leaves out departments
+  // that take returning members only; renewals pick their own department below.
+  const departmentOptions = departmentChoiceOptions(openToNewApplicants(cycle.departments, cycle.renewalOnlyDepartments), departmentRows);
 
   const def = {
     slug: cycle.publicSlug,

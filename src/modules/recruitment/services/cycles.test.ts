@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetDb } from "@/platform/test/db";
 import { prisma } from "@/platform/db";
 import {
-  createCycle, publishCycle, closeCycle, listCycles, listArchivedCycles, CyclePublishError, setCycleDepartments, setApplicationWindow, reopenCycle, archiveCycle, unarchiveCycle,
+  createCycle, publishCycle, closeCycle, listCycles, listArchivedCycles, CyclePublishError, setCycleDepartments, setApplicationWindow, reopenCycle, archiveCycle, unarchiveCycle, setRenewalOnlyDepartments,
 } from "./cycles";
 
 async function seedTermAndPerson() {
@@ -220,6 +220,52 @@ describe("setCycleDepartments", () => {
     await setCycleDepartments(cycle.id, ["MDIC"], person.id);
     const section = await prisma.formSection.findFirst({ where: { cycleId: cycle.id, departmentCode: "MDIC" } });
     expect(section).toBeNull();
+  });
+});
+
+describe("setRenewalOnlyDepartments", () => {
+  async function makeCycle(departments: string[]) {
+    const { person, term } = await seedTermAndPerson();
+    const cycle = await createCycle({
+      track: "VOLUNTEER", termId: term.id, title: "V", publicSlug: "v-renewal-only",
+      departments, acceptsRenewals: true, createdById: person.id,
+    });
+    return { person, cycle };
+  }
+
+  it("saves the marked departments in the cycle's own order and audits it", async () => {
+    const { person, cycle } = await makeCycle(["SRHD", "FOOD", "PHRM", "MDIC"]);
+    const updated = await setRenewalOnlyDepartments(cycle.id, ["MDIC", "FOOD", " PHRM ", "FOOD"], person.id);
+    expect(updated.renewalOnlyDepartments).toEqual(["FOOD", "PHRM", "MDIC"]);
+    const audit = await prisma.auditLog.findFirst({ where: { action: "recruitment.cycle_set_renewal_only_departments", entityId: cycle.id } });
+    expect(audit).not.toBeNull();
+  });
+
+  it("clears the list when nothing is checked", async () => {
+    const { person, cycle } = await makeCycle(["SRHD", "MDIC"]);
+    await setRenewalOnlyDepartments(cycle.id, ["MDIC"], person.id);
+    const updated = await setRenewalOnlyDepartments(cycle.id, [], person.id);
+    expect(updated.renewalOnlyDepartments).toEqual([]);
+  });
+
+  it("refuses a department that is not in the cycle", async () => {
+    const { person, cycle } = await makeCycle(["SRHD"]);
+    await expect(setRenewalOnlyDepartments(cycle.id, ["MDIC"], person.id)).rejects.toBeInstanceOf(CyclePublishError);
+    const fresh = await prisma.recruitmentCycle.findUniqueOrThrow({ where: { id: cycle.id } });
+    expect(fresh.renewalOnlyDepartments).toEqual([]);
+  });
+
+  it("refuses a closed cycle", async () => {
+    const { person, cycle } = await makeCycle(["SRHD", "MDIC"]);
+    await prisma.recruitmentCycle.update({ where: { id: cycle.id }, data: { status: "CLOSED" } });
+    await expect(setRenewalOnlyDepartments(cycle.id, ["MDIC"], person.id)).rejects.toBeInstanceOf(CyclePublishError);
+  });
+
+  it("drops a department from the list when it is removed from the cycle", async () => {
+    const { person, cycle } = await makeCycle(["SRHD", "FOOD", "MDIC"]);
+    await setRenewalOnlyDepartments(cycle.id, ["FOOD", "MDIC"], person.id);
+    const { cycle: updated } = await setCycleDepartments(cycle.id, ["SRHD", "FOOD"], person.id);
+    expect(updated.renewalOnlyDepartments).toEqual(["FOOD"]);
   });
 });
 

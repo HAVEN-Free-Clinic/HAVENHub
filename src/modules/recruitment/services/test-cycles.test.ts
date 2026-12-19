@@ -5,7 +5,7 @@ import { createCycle } from "./cycles";
 import { createTestCycle, deleteTestCycle, resyncTestCycle, syncTestRunsOf, TestCycleError, TEST_TITLE_PREFIX } from "./test-cycles";
 import { addField, deleteField, FormEditError } from "./form-builder";
 import { saveCycleEmail, CycleEmailValidationError } from "./cycle-emails";
-import { setAcceptsRenewals, setCycleDepartments, CyclePublishError } from "./cycles";
+import { setAcceptsRenewals, setCycleDepartments, setRenewalOnlyDepartments, CyclePublishError } from "./cycles";
 import { getApplicantHistory } from "./history";
 import { setTrainingCycle, TrainingStateError } from "./training";
 import { resolveCycleEmail, renderResolvedEmail } from "../email/render";
@@ -223,6 +223,17 @@ describe("a test run follows the real cycle", () => {
     expect(after.acceptsRenewals).toBe(false);
     expect(after.departments).toEqual(["SRHD", "MDIC"]);
     expect(after.testSyncedAt).not.toBeNull();
+  });
+
+  it("follows the real cycle's returning-only departments", async () => {
+    const mgr = await manager();
+    const source = await realCycle(mgr.id);
+    const copy = await createTestCycle(source.id, mgr.id);
+    await setCycleDepartments(source.id, ["SRHD", "MDIC"], mgr.id);
+    await setRenewalOnlyDepartments(source.id, ["MDIC"], mgr.id);
+    const after = await prisma.recruitmentCycle.findUniqueOrThrow({ where: { id: copy.id } });
+    expect(after.renewalOnlyDepartments).toEqual(["MDIC"]);
+    await expect(setRenewalOnlyDepartments(copy.id, [], mgr.id)).rejects.toThrow();
   });
 
   it("keeps its own applicants, status and scoring when it updates", async () => {

@@ -40,6 +40,7 @@ export function ApplyPreview({
   departmentNames,
   subcommittees,
   acceptsRenewals,
+  newApplicantDepartments,
   cycleTitle,
 }: {
   open: boolean;
@@ -49,6 +50,7 @@ export function ApplyPreview({
   departmentNames: DepartmentNameRow[];
   subcommittees: { id: string; name: string }[];
   acceptsRenewals: boolean;
+  newApplicantDepartments?: string[];
   cycleTitle: string;
 }) {
   const [applicantType, setApplicantType] = useState<ApplicantType>("NEW");
@@ -60,9 +62,11 @@ export function ApplyPreview({
     [sections, applicantType, selectedDepartments],
   );
 
+  // The department question offers what the live form offers new applicants,
+  // which leaves out departments that take returning members only.
   const departmentOptions = useMemo(
-    () => departmentChoiceOptions(departments, departmentNames),
-    [departments, departmentNames],
+    () => departmentChoiceOptions(newApplicantDepartments ?? departments, departmentNames),
+    [newApplicantDepartments, departments, departmentNames],
   );
 
   function handleValueChange(key: string, value: string | string[]) {

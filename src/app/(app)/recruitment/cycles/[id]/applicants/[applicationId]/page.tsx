@@ -44,6 +44,7 @@ import { ConfirmButton } from "@/platform/ui/confirm-button";
 import { prisma } from "@/platform/db";
 import { RescindAcceptanceNotice } from "@/modules/recruitment/components/rescind-acceptance-notice";
 import { ApplicantHistory } from "@/modules/recruitment/components/applicant-history";
+import { renewalProfileRows } from "@/modules/recruitment/engine/renewal-profile";
 import { EmptyState } from "@/platform/ui/empty-state";
 import { TextLink } from "@/platform/ui/text-link";
 import { FormRow, RowField } from "@/platform/ui/form";
@@ -225,6 +226,22 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
       : [];
   const scheduleChoices = choices.filter((d) => !interviewedDepts.has(d));
   const answers = (app.answers ?? {}) as Record<string, unknown>;
+  // A renewal is never shown the form's Personal details section (it is for new
+  // applicants and transfers), so their review page would have none. Show what
+  // the Hub already has for them instead.
+  const renewalProfile =
+    app.applicantType === "RENEWAL"
+      ? renewalProfileRows({
+          applicant: app.applicant,
+          person: app.applicant.applicantPersonId
+            ? await prisma.person.findUnique({
+                where: { id: app.applicant.applicantPersonId },
+                select: { pronouns: true, yaleAffiliation: true, netId: true, phone: true, contactEmail: true, gradYear: true },
+              })
+            : null,
+        })
+      : null;
+
   const sections = visibleSections(app.cycle.sections, {
     applicantType: app.applicantType,
     selectedDepartmentCodes: app.departmentChoices,
@@ -393,6 +410,20 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
         <div className="min-w-0 space-y-6">
           <ApplicantHistory history={history} title="Past applications" pendingApplication />
+
+          {renewalProfile && (
+            <Card>
+              <SectionHeader>Personal details</SectionHeader>
+              <p className="mt-1 text-sm text-muted-foreground">
+                From their HAVEN Hub profile. Returning members are not asked for these again when they renew.
+              </p>
+              <DescriptionList className="mt-3">
+                {renewalProfile.map((row) => (
+                  <DetailRow key={row.label} label={row.label}>{row.value}</DetailRow>
+                ))}
+              </DescriptionList>
+            </Card>
+          )}
 
           {sections.map((section) => {
             // The ranking is hoisted into its own column at submission (submissions.ts

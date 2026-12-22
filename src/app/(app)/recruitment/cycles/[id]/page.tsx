@@ -33,7 +33,7 @@ import { SubmitButton } from "@/platform/ui/submit-button";
 import { prisma } from "@/platform/db";
 import { MultiCombobox } from "@/platform/ui/multi-combobox";
 import { Card } from "@/platform/ui/card";
-import { Checkbox } from "@/platform/ui/checkbox";
+import { Select } from "@/platform/ui/select";
 import { renewalOnlyIn } from "@/modules/recruitment/engine/renewal-only";
 import { FormActions, FormRow, RowField } from "@/platform/ui/form";
 import { SectionHeader } from "@/platform/ui/section-header";
@@ -409,47 +409,50 @@ export default async function CycleOverviewPage({ params }: PageProps) {
 
       {cycle.departments.length > 0 && (
         <Card className="space-y-3">
-          <SectionHeader>Returning members only</SectionHeader>
+          <SectionHeader>Who each department takes</SectionHeader>
           <p className="text-sm text-muted-foreground">
-            Check a department that is renewing its current members and not taking anyone new. Its current
-            members can still renew into it, but new applicants and transfers will not see it in the department
-            choice. Applications already submitted are not changed.
+            For a department that is not hiring this cycle, choose who can still apply to it. Current members can
+            always renew into their own department. Departments that are not open to everyone are hidden from new
+            applicants, and from transfers too unless you let transfers in. Applications already submitted are not
+            changed.
           </p>
           {renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments).length > 0 && !cycle.acceptsRenewals && (
             <Alert tone="warning">
-              The renewal branch is off, so nobody can apply to a returning-only department. Turn on the renewal
-              branch below so current members can renew.
+              The renewal branch is off, so nobody can renew into a department that is closed to new applicants.
+              Turn on the renewal branch below so current members can renew.
             </Alert>
           )}
           {(cycle.status !== "DRAFT" && cycle.status !== "OPEN") || !canManage || cycle.isTest ? (
-            <div className="flex flex-wrap gap-2">
-              {renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments).length === 0 ? (
-                <EmptyState inline>Every department is open to new applicants.</EmptyState>
-              ) : (
-                renewalOnlyIn(cycle.departments, cycle.renewalOnlyDepartments).map((c) => (
-                  <span key={c} className="rounded-lg border border-border px-2 py-1 text-sm text-foreground">{c}</span>
-                ))
-              )}
-            </div>
+            <ul className="space-y-1 text-sm text-foreground">
+              {cycle.departments.map((c) => (
+                <li key={c}>
+                  {c}: {cycle.transferOpenDepartments.includes(c) && cycle.renewalOnlyDepartments.includes(c)
+                    ? "Renewals and transfers"
+                    : cycle.renewalOnlyDepartments.includes(c) ? "Renewals only" : "Open to everyone"}
+                </li>
+              ))}
+            </ul>
           ) : (
             <form action={setRenewalOnlyDepartmentsAction.bind(null, id)} className="space-y-3">
-              <fieldset className="grid gap-1 sm:grid-cols-2">
-                <legend className="sr-only">Departments that take returning members only</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
                 {cycle.departments.map((c) => {
                   const name = deptOptions.find((d) => d.code === c)?.name;
+                  const mode = !cycle.renewalOnlyDepartments.includes(c)
+                    ? "open"
+                    : cycle.transferOpenDepartments.includes(c) ? "transfers" : "renewals";
                   return (
-                    <Checkbox
-                      key={c}
-                      name="renewalOnly"
-                      value={c}
-                      label={name ? `${name} (${c})` : c}
-                      defaultChecked={cycle.renewalOnlyDepartments.includes(c)}
-                    />
+                    <Field key={c} label={name ? `${name} (${c})` : c}>
+                      <Select name={`mode_${c}`} defaultValue={mode}>
+                        <option value="open">Open to everyone</option>
+                        <option value="transfers">Renewals and transfers, no new applicants</option>
+                        <option value="renewals">Renewals only</option>
+                      </Select>
+                    </Field>
                   );
                 })}
-              </fieldset>
+              </div>
               <FormActions>
-                <SubmitButton size="sm" variant="outline" pendingLabel="Saving…">Save returning-only departments</SubmitButton>
+                <SubmitButton size="sm" variant="outline" pendingLabel="Saving…">Save</SubmitButton>
               </FormActions>
             </form>
           )}

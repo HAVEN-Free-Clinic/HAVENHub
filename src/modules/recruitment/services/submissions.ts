@@ -16,7 +16,7 @@ import {
 import { visibleSections, type ApplicantType } from "../engine/visibility";
 import { isFieldVisible, mergeDepartmentAnswer, answersForConditions } from "../engine/field-visibility";
 import { departmentChoicesFromAnswer, departmentRankCount } from "../engine/department-choice";
-import { openToNewApplicants } from "../engine/renewal-only";
+import { openToNewApplicants, openToTransfers } from "../engine/renewal-only";
 import { derivedAnswers, fieldDerivation } from "../engine/haven-history";
 import { loadHavenHistory } from "./haven-history";
 import { getRenewalContext, resolveReturningPersonId, type SsoClaim } from "./renewal";
@@ -224,10 +224,13 @@ export async function submitApplication(slug: string, input: SubmitInput): Promi
     cycle.sections,
     await openClinicDates({ id: cycle.termId, clinicDates: cycle.term.clinicDates }),
   );
-  // New applicants and transfers choose from the departments open to new
-  // people; a renewal-only department takes its current members back through the
-  // renewal branch and nobody else.
-  const choosableDepartments = openToNewApplicants(cycle.departments, cycle.renewalOnlyDepartments);
+  // New applicants choose from the departments open to new people; transfers
+  // also from the renewal-only ones that still take transfers. A renewal-only
+  // department takes its own members back through the renewal branch.
+  const choosableDepartments =
+    input.applicantType === "TRANSFER"
+      ? openToTransfers(cycle.departments, cycle.renewalOnlyDepartments, cycle.transferOpenDepartments)
+      : openToNewApplicants(cycle.departments, cycle.renewalOnlyDepartments);
   const sectionDefs = toSectionDefs(resolvedSections, choosableDepartments, input.applicantType);
 
   // Questions the form answers from the HAVEN record (validation.derive, see

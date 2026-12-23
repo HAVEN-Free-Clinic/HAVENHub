@@ -57,12 +57,16 @@ Each person lands in exactly one bucket:
 | Bucket | Test | Default selection |
 |---|---|---|
 | Returning | Holds an ACTIVE membership in the next term | Not selectable |
+| Term not up (added 2026-12-23) | A director whose one-year term (`platform/terms/director-term.ts`) outlasts the next term's start, with no flag and no removal from the next roster. Outranks Pending. Volunteers never qualify | Shown, unchecked |
 | Pending | No next-term membership, but a SUBMITTED application exists in a cycle whose `termId` is the next term | Shown, unchecked |
 | Not returning | Neither | Checked |
 
 Pending is shown-but-unchecked for the same reason the Epic roll-up carries its `optional` flag: a
 decision in flight must not be swept into a default-checked bulk action, but silently omitting the
 person would hide someone ops needs to see.
+
+The tab shows volunteers and directors separately (`?group=`), each with its own selection. An
+`admin.manage_terms` holder can add everyone in Term not up to the next roster in one step.
 
 ### Matching an application back to a member
 

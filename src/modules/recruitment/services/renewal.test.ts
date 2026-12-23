@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { resetDb } from "@/platform/test/db";
 import { prisma } from "@/platform/db";
-import { directorRunStart, directorTermIsUp, getRenewalContext, resolveRenewalPrefill, resolveReturningPersonId, runContinuityPeers } from "./renewal";
+import { directorRunStart, directorTermIsUp, runContinuityPeers } from "@/platform/terms/director-term";
+import { getRenewalContext, resolveRenewalPrefill, resolveReturningPersonId } from "./renewal";
 
 beforeEach(async () => { await resetDb(); });
 afterEach(async () => { await resetDb(); });

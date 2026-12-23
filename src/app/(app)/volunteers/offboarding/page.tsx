@@ -20,10 +20,11 @@ import { transitionView } from "@/modules/volunteers/services/transition";
 import {
   bulkFlag,
   bulkExecuteOffboard,
+  addContinuingDirectors,
   TransitionBatchTooLargeError,
   type BulkResult,
 } from "@/modules/volunteers/services/transition-actions";
-import { TransitionTab } from "@/modules/volunteers/components/transition-tab";
+import { TransitionTab, type TransitionGroup } from "@/modules/volunteers/components/transition-tab";
 import { getActiveTerm } from "@/platform/terms/active-term";
 import { getNextTerm } from "@/platform/terms/next-term";
 import { can } from "@/platform/rbac/engine";
@@ -42,10 +43,10 @@ type OffboardingTab = "transition" | "departments" | "flagged";
 export default async function OffboardingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; error?: string; dept?: string }>;
+  searchParams: Promise<{ tab?: string; error?: string; dept?: string; group?: string }>;
 }) {
   const viewer = await requirePermission("volunteers.view");
-  const { tab: rawTab, dept } = await searchParams;
+  const { tab: rawTab, dept, group: rawGroup } = await searchParams;
 
   const [nextTerm, canExecute, activeTerm] = await Promise.all([
     getNextTerm(),
@@ -70,6 +71,15 @@ export default async function OffboardingPage({
   const { departments, flagged } =
     tab === "transition" ? { departments: [], flagged: null } : await offboardingView(viewer.personId, { departmentId: dept });
   const transition = tab === "transition" ? await transitionView(viewer.personId) : null;
+  // One group at a time. Someone holding both kinds counts as a director, the
+  // same reading the row's role badge uses.
+  const group: TransitionGroup = rawGroup === "directors" ? "directors" : "volunteers";
+  const groupRows = {
+    volunteers: transition?.rows.filter((r) => r.role === "VOLUNTEER") ?? [],
+    directors: transition?.rows.filter((r) => r.role === "DIRECTOR") ?? [],
+  };
+  const groupHref = (g: TransitionGroup) => `${BASE}?tab=transition&group=${g}`;
+  const canEditRoster = tab === "transition" && (await can(viewer.personId, "admin.manage_terms"));
   const canPickAnyDepartment = await can(viewer.personId, "volunteers.offboard_any_department");
 
     // Every department, for the executor's picker on the By department tab.
@@ -228,6 +238,14 @@ export default async function OffboardingPage({
     return result;
   }
 
+  async function addContinuingAction(): Promise<BulkResult | null> {
+    "use server";
+    const actor = await requirePermission("admin.manage_terms");
+    const result = await addContinuingDirectors(actor.personId);
+    revalidatePath(BASE);
+    return result;
+  }
+
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
@@ -248,12 +266,31 @@ export default async function OffboardingPage({
       </div>
 
       {tab === "transition" && transition && (
-        <TransitionTab
-          view={transition}
-          canExecute={canExecute}
-          bulkFlagAction={bulkFlagAction}
-          bulkOffboardAction={bulkOffboardAction}
-        />
+        <>
+          {transition.nextTerm && (
+            <div className="mt-6">
+              <TabRow
+                variant="segmented"
+                label="Volunteers or directors"
+                items={[
+                  { label: "Volunteers", href: groupHref("volunteers"), badge: groupRows.volunteers.length },
+                  { label: "Directors", href: groupHref("directors"), badge: groupRows.directors.length },
+                ]}
+                isActive={(item) => item.href === groupHref(group)}
+              />
+            </div>
+          )}
+          <TransitionTab
+            key={group}
+            group={group}
+            view={{ ...transition, rows: groupRows[group] }}
+            canExecute={canExecute}
+            canEditRoster={canEditRoster}
+            bulkFlagAction={bulkFlagAction}
+            bulkOffboardAction={bulkOffboardAction}
+            addContinuingAction={addContinuingAction}
+          />
+        </>
       )}
 
       {tab === "departments" && (

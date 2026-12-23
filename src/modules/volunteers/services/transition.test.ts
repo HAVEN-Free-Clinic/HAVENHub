@@ -3,6 +3,7 @@
  *
  * Bucket rules under test:
  *   RETURNING      - holds an ACTIVE membership in the next (PLANNING) term.
+ *   CONTINUING     - a director whose one-year term is not up by the next term.
  *   PENDING        - no next-term membership, but a SUBMITTED application exists
  *                    in a cycle attached to the next term.
  *   NOT_RETURNING  - neither.
@@ -16,6 +17,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/platform/db";
 import { resetDb } from "@/platform/test/db";
 import { transitionView } from "./transition";
+import { addContinuingDirectors } from "./transition-actions";
 
 async function createPerson(name: string, netId?: string, contactEmail?: string) {
   return prisma.person.create({ data: { name, netId, contactEmail } });
@@ -361,5 +363,99 @@ describe("transitionView", () => {
     const view = await transitionView(viewer.id);
 
     expect(view.rows).toEqual([]);
+  });
+
+  describe("directors whose one-year term is not up", () => {
+    // FA25 anchors the run: it has a director on record who is not the subject,
+    // so a subject who starts in SP26 has a KNOWN start.
+    async function setup() {
+      const fa25 = await createTerm("ARCHIVED", "FA25", "2025-09-26");
+      const sp26 = await createTerm("ARCHIVED", "SP26", "2026-01-12");
+      const fa26 = await createTerm("ACTIVE", "FA26", "2026-09-26");
+      const sp27 = await createTerm("PLANNING", "SP27", "2027-01-11");
+      const dept = await createDepartment("ITCM");
+      const viewer = await createPerson("Exec", "exec01");
+      await grantPermission(viewer.id, "volunteers.manage_offboarding");
+      const founder = await createPerson("Founder", "fnd01");
+      await createMembership(founder.id, fa25.id, dept.id, "DIRECTOR");
+      const subject = await createPerson("Subject", "sub01", "sub01@yale.edu");
+      await createMembership(subject.id, fa26.id, dept.id, "DIRECTOR");
+      const row = async () =>
+        (await transitionView(viewer.id)).rows.find((r) => r.personId === subject.id);
+      return { sp26, fa26, sp27, dept, viewer, subject, row };
+    }
+
+    it("continues without an application", async () => {
+      const { sp26, subject, dept, row } = await setup();
+      const other = await createPerson("Other", "oth02");
+      await createMembership(other.id, sp26.id, dept.id, "DIRECTOR");
+
+      const r = await row();
+      expect(r?.bucket).toBe("CONTINUING");
+      expect(r?.continuing).toEqual([
+        { departmentId: dept.id, code: "ITCM", termUpOn: new Date("2027-09-26") },
+      ]);
+      expect(r?.personId).toBe(subject.id);
+    });
+
+    it("does not continue once the year is up", async () => {
+      const { sp26, subject, dept, row } = await setup();
+      await createMembership(subject.id, sp26.id, dept.id, "DIRECTOR");
+      expect((await row())?.bucket).toBe("NOT_RETURNING");
+    });
+
+    it("never applies to a volunteer", async () => {
+      const { fa26, dept, viewer } = await setup();
+      const vol = await createPerson("Vol", "vol01");
+      await createMembership(vol.id, fa26.id, dept.id);
+      const view = await transitionView(viewer.id);
+      expect(view.rows.find((r) => r.personId === vol.id)?.bucket).toBe("NOT_RETURNING");
+    });
+
+    it("yields to an offboard flag", async () => {
+      const { fa26, subject, row } = await setup();
+      await prisma.offboardFlag.create({
+        data: { personId: subject.id, termId: fa26.id, flaggedById: subject.id },
+      });
+      expect((await row())?.bucket).toBe("NOT_RETURNING");
+    });
+
+    it("yields to a deliberate removal from next term's roster", async () => {
+      const { sp27, dept, subject, row } = await setup();
+      await createMembership(subject.id, sp27.id, dept.id, "DIRECTOR", "REMOVED");
+      expect((await row())?.bucket).toBe("NOT_RETURNING");
+    });
+
+    it("outranks a submitted application", async () => {
+      const { sp27, viewer, subject, row } = await setup();
+      await createApplication({
+        termId: sp27.id,
+        email: "sub01@yale.edu",
+        applicantPersonId: subject.id,
+        status: "SUBMITTED",
+        slug: "midterm",
+        createdById: viewer.id,
+      });
+      const r = await row();
+      expect(r?.bucket).toBe("CONTINUING");
+      expect(r?.hasSubmittedApplication).toBe(true);
+    });
+
+    it("addContinuingDirectors puts only them on next term's roster", async () => {
+      const { fa26, sp27, dept, viewer, subject, row } = await setup();
+      const vol = await createPerson("Vol", "vol01");
+      await createMembership(vol.id, fa26.id, dept.id);
+
+      const result = await addContinuingDirectors(viewer.id);
+
+      expect(result.succeeded.map((p) => p.personId)).toEqual([subject.id]);
+      expect(result.skipped).toEqual([]);
+      const next = await prisma.termMembership.findMany({ where: { termId: sp27.id } });
+      expect(next).toHaveLength(1);
+      expect(next[0]).toMatchObject({
+        personId: subject.id, departmentId: dept.id, kind: "DIRECTOR", status: "ACTIVE",
+      });
+      expect((await row())?.bucket).toBe("RETURNING");
+    });
   });
 });

@@ -10,6 +10,7 @@ import { useBulkSelection } from "@/platform/ui/use-bulk-selection";
 import { Input } from "@/platform/ui/input";
 import { Button } from "@/platform/ui/button";
 import { ConfirmButton } from "@/platform/ui/confirm-button";
+import { EmptyState } from "@/platform/ui/empty-state";
 import { Alert } from "@/platform/ui/alert";
 import { BulkResultAlert, downloadCsv } from "@/modules/volunteers/components/offboarding-shared";
 import type { TransitionView } from "@/modules/volunteers/services/transition";
@@ -23,16 +24,26 @@ type BulkAction = (prev: BulkResult | null, formData: FormData) => Promise<BulkR
 const BUCKET_LABELS = {
   NOT_RETURNING: "Not returning",
   PENDING: "Pending a decision",
+  CONTINUING: "Term not up",
   RETURNING: "Returning",
 } as const;
 
-const BUCKET_ORDER = ["NOT_RETURNING", "PENDING", "RETURNING"] as const;
+const BUCKET_ORDER = ["NOT_RETURNING", "PENDING", "CONTINUING", "RETURNING"] as const;
 
 const BUCKET_HINTS = {
   NOT_RETURNING: "No place next term and no application in flight.",
   PENDING: "Applied for next term and awaiting a decision. Checked only if you check them.",
+  CONTINUING: "Less than a year into their director term, so they stay on without applying.",
   RETURNING: "Already holds a place next term. Nothing to do.",
 } as const;
+
+export type TransitionGroup = "volunteers" | "directors";
+
+const TERM_UP_FORMAT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
 
 /**
  * The term transition report: who on the current roster is coming back, with
@@ -42,15 +53,24 @@ const BUCKET_HINTS = {
  * server actions that RETURN their result, rendered through useActionState, so
  * per-person skip reasons survive without a redirect and the selection is not
  * lost.
+ *
+ * Shows one group at a time. The page passes only that group's rows and keys the
+ * component by group, so a selection can never include people on the other tab.
  */
 export function TransitionTab({
   view,
+  group,
   canExecute,
+  canEditRoster,
   bulkFlagAction,
   bulkOffboardAction,
+  addContinuingAction,
 }: {
   view: TransitionView;
+  group: TransitionGroup;
   canExecute: boolean;
+  canEditRoster: boolean;
+  addContinuingAction: BulkAction;
   bulkFlagAction: BulkAction;
   bulkOffboardAction: BulkAction;
 }) {
@@ -76,6 +96,7 @@ export function TransitionTab({
   const [exporting, setExporting] = useState(false);
   const [flagResult, flagFormAction, flagPending] = useActionState(bulkFlagAction, null);
   const [offboardResult, offboardFormAction] = useActionState(bulkOffboardAction, null);
+  const [addResult, addFormAction] = useActionState(addContinuingAction, null);
 
   if (!view.nextTerm) {
     return (
@@ -116,7 +137,7 @@ export function TransitionTab({
           {view.activeTerm?.code} to {view.nextTerm.code}
         </SectionHeader>
         <span className="text-sm text-muted-foreground">
-          {view.rows.length} current members, {selectedIds.length} selected
+          {view.rows.length} current {group}, {selectedIds.length} selected
         </span>
       </div>
 
@@ -172,6 +193,9 @@ export function TransitionTab({
       {exportError && <Alert tone="error">{exportError}</Alert>}
       <BulkResultAlert verb="flagged" result={flagResult} />
       <BulkResultAlert verb="offboarded" result={offboardResult} />
+      <BulkResultAlert verb={`added to ${view.nextTerm.code}`} result={addResult} />
+
+      {view.rows.length === 0 && <EmptyState title={`No current ${group}`} />}
 
       {BUCKET_ORDER.map((bucket) => {
         const rows = view.rows.filter((r) => r.bucket === bucket);
@@ -185,6 +209,14 @@ export function TransitionTab({
               {BUCKET_LABELS[bucket]} ({rows.length})
             </SectionHeader>
             <p className="mb-3 text-sm text-muted-foreground">{BUCKET_HINTS[bucket]}</p>
+            {bucket === "CONTINUING" && canEditRoster && (
+              <form action={addFormAction} className="mb-3">
+                <ConfirmButton
+                  label={`Add ${rows.length} to ${view.nextTerm?.code} roster`}
+                  confirmLabel={`Add ${rows.length} to the ${view.nextTerm?.code} roster?`}
+                />
+              </form>
+            )}
 
             <Table>
               <THead>
@@ -237,6 +269,14 @@ export function TransitionTab({
                     </TD>
                     <TD>
                       <div className="flex flex-wrap items-center gap-1">
+                        {row.continuing.map((c) => (
+                          <Badge key={c.departmentId} tone="default">
+                            {c.code} term up {TERM_UP_FORMAT.format(c.termUpOn)}
+                          </Badge>
+                        ))}
+                        {row.bucket === "CONTINUING" && row.hasSubmittedApplication && (
+                          <Badge tone="default">Applied</Badge>
+                        )}
                         {row.flagged && <Badge tone="warning">Flagged</Badge>}
                         {row.selfWithdrew && <Badge tone="warning">Self-withdrew</Badge>}
                         {row.hasDraftApplication && <Badge tone="default">Draft application</Badge>}

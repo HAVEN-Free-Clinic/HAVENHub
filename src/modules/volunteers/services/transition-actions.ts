@@ -1,7 +1,7 @@
 /**
  * Bulk transition mutations.
  *
- * Both functions LOOP the per-person functions in offboarding.ts. They do not
+ * The flag and offboard functions LOOP the per-person functions in offboarding.ts. They do not
  * reimplement any part of an offboard: the scope check, the last-admin guard,
  * the per-person audit rows, and the Epic, shift-request, credential, and wallet
  * side effects all come from that single-person path, so the bulk path cannot
@@ -25,6 +25,8 @@ import { log, errorAttrs } from "@/platform/logging";
 import { LastAdminError } from "@/platform/rbac/last-admin";
 import { PersonNotFoundError } from "@/platform/people";
 import { MAX_BULK_OFFBOARD } from "../transition-limits";
+import { addMembership, OffboardedPersonError } from "@/platform/memberships/add";
+import { transitionView } from "./transition";
 import { flagForOffboarding, executeOffboard, OffboardForbiddenError } from "./offboarding";
 
 export class TransitionBatchTooLargeError extends Error {
@@ -79,6 +81,7 @@ async function nameMap(personIds: string[]): Promise<Map<string, string>> {
 function reasonFor(error: unknown, personId: string): string {
   if (error instanceof OffboardForbiddenError) return error.message;
   if (error instanceof LastAdminError) return error.message;
+  if (error instanceof OffboardedPersonError) return error.message;
   if (error instanceof PersonNotFoundError) return "Person no longer exists.";
   log.error("[volunteers] bulk transition step failed", errorAttrs(error, { personId }));
   return "Unexpected error, see logs.";
@@ -151,6 +154,48 @@ export async function bulkExecuteOffboard(
     action: "offboard.bulk_execute",
     entityType: "Person",
     after: { requested: personIds.length, offboarded: succeeded.length, skipped: skipped.length },
+  });
+
+  return { succeeded, skipped };
+}
+
+/**
+ * Put every CONTINUING director the actor can see onto the next term's roster,
+ * in the departments where their one-year term is still running.
+ *
+ * Takes no person ids: the list is recomputed here, so a stale page or a crafted
+ * POST cannot add anyone the report does not say is continuing. The caller gates
+ * on admin.manage_terms, the permission every other roster edit requires.
+ */
+export async function addContinuingDirectors(actorPersonId: string): Promise<BulkResult> {
+  const view = await transitionView(actorPersonId);
+  const succeeded: BulkOutcome[] = [];
+  const skipped: BulkSkip[] = [];
+  if (!view.nextTerm) return { succeeded, skipped };
+
+  for (const { personId, name, bucket, continuing } of view.rows) {
+    if (bucket !== "CONTINUING") continue;
+    try {
+      for (const { departmentId } of continuing) {
+        await addMembership(actorPersonId, {
+          personId,
+          termId: view.nextTerm.id,
+          departmentId,
+          kind: "DIRECTOR",
+        });
+      }
+      succeeded.push({ personId, name });
+    } catch (error) {
+      skipped.push({ personId, name, reason: reasonFor(error, personId) });
+    }
+  }
+
+  await recordAudit({
+    actorPersonId,
+    action: "roster.carry_directors",
+    entityType: "Term",
+    entityId: view.nextTerm.id,
+    after: { added: succeeded.length, skipped: skipped.length },
   });
 
   return { succeeded, skipped };

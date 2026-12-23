@@ -20,9 +20,22 @@ import { can } from "@/platform/rbac/engine";
 import { manageableDepartmentIds } from "@/platform/departments";
 import { getActiveTerm } from "@/platform/terms/active-term";
 import { getNextTerm } from "@/platform/terms/next-term";
+import {
+  directorTermEndsOn,
+  directorTermIsUp,
+  loadDirectorHistory,
+  runStartInDepartment,
+} from "@/platform/terms/director-term";
 import { yaleEmailForNetId } from "@/platform/auth/match-person";
 
-export type TransitionBucket = "RETURNING" | "PENDING" | "NOT_RETURNING";
+/**
+ * CONTINUING is directors only: their one-year term outlasts the start of the
+ * next term, so they carry over without applying. Volunteers apply every time.
+ */
+export type TransitionBucket = "RETURNING" | "CONTINUING" | "PENDING" | "NOT_RETURNING";
+
+/** A directorship that carries into the next term, and when its year is up. */
+export type ContinuingDirectorship = { departmentId: string; code: string; termUpOn: Date };
 
 export type TermRef = { id: string; code: string; name: string };
 
@@ -38,6 +51,10 @@ export type TransitionRow = {
   /** DIRECTOR when any current membership is a directorship. */
   role: "DIRECTOR" | "VOLUNTEER";
   bucket: TransitionBucket;
+  /** Set only on CONTINUING rows: the directorships that carry over. */
+  continuing: ContinuingDirectorship[];
+  /** A SUBMITTED application exists for the next term. */
+  hasSubmittedApplication: boolean;
   /** A DRAFT application exists for the next term. Does not change the bucket. */
   hasDraftApplication: boolean;
   /**
@@ -127,10 +144,14 @@ export async function transitionView(viewerPersonId: string): Promise<Transition
     }
   }
 
-  const [nextMemberships, applications, flags] = await Promise.all([
+  const directorIds = [
+    ...new Set(memberships.filter((m) => m.kind === "DIRECTOR").map((m) => m.personId)),
+  ];
+
+  const [nextMemberships, applications, flags, history, directorships] = await Promise.all([
     prisma.termMembership.findMany({
-      where: { personId: { in: personIds }, termId: nextTerm.id, status: "ACTIVE" },
-      select: { personId: true },
+      where: { personId: { in: personIds }, termId: nextTerm.id },
+      select: { personId: true, departmentId: true, kind: true, status: true },
     }),
     // Bounded by the roster, not by cycle size: a cycle can carry 700
     // applications, and only the ones naming a current member matter here.
@@ -155,9 +176,27 @@ export async function transitionView(viewerPersonId: string): Promise<Transition
       where: { personId: { in: personIds }, termId: activeTerm.id },
       select: { personId: true, flaggedById: true },
     }),
+    loadDirectorHistory(),
+    prisma.termMembership.findMany({
+      where: { personId: { in: directorIds }, kind: "DIRECTOR", status: "ACTIVE" },
+      select: { personId: true, termId: true, department: { select: { code: true } } },
+    }),
   ]);
 
-  const returningIds = new Set(nextMemberships.map((m) => m.personId));
+  const returningIds = new Set(
+    nextMemberships.filter((m) => m.status === "ACTIVE").map((m) => m.personId)
+  );
+  // Someone already took this directorship off next term's roster by hand. That
+  // is a decision, and carrying them over would quietly reverse it.
+  const removedNextTerm = new Set(
+    nextMemberships
+      .filter((m) => m.status === "REMOVED" && m.kind === "DIRECTOR")
+      .map((m) => `${m.personId}:${m.departmentId}`)
+  );
+  const directorshipsByPerson = new Map<string, typeof directorships>();
+  for (const d of directorships) {
+    directorshipsByPerson.set(d.personId, [...(directorshipsByPerson.get(d.personId) ?? []), d]);
+  }
 
   const submittedIds = new Set<string>();
   const draftIds = new Set<string>();
@@ -194,11 +233,38 @@ export async function transitionView(viewerPersonId: string): Promise<Transition
     const person = personMemberships[0].person;
     const flag = flagByPersonId.get(personId) ?? null;
 
+    // A flag means somebody (possibly the director) said they are leaving, which
+    // outranks time left on the term.
+    const continuing: ContinuingDirectorship[] = [];
+    if (!returningIds.has(personId) && !flag) {
+      for (const m of personMemberships) {
+        if (m.kind !== "DIRECTOR" || removedNextTerm.has(`${personId}:${m.departmentId}`)) continue;
+        const runStart = runStartInDepartment(
+          history,
+          directorshipsByPerson.get(personId) ?? [],
+          m.department.code,
+          activeTerm.id
+        );
+        // An unknown start counts as up, the same reading that offers Renew.
+        if (!runStart || directorTermIsUp(runStart, nextTerm.startDate)) continue;
+        continuing.push({
+          departmentId: m.departmentId,
+          code: m.department.code,
+          termUpOn: directorTermEndsOn(runStart),
+        });
+      }
+      continuing.sort((a, b) => a.code.localeCompare(b.code));
+    }
+
+    // CONTINUING outranks PENDING: applying elsewhere mid-term, whatever the
+    // answer, does not cost a director the place they already hold.
     const bucket: TransitionBucket = returningIds.has(personId)
       ? "RETURNING"
-      : submittedIds.has(personId)
-        ? "PENDING"
-        : "NOT_RETURNING";
+      : continuing.length > 0
+        ? "CONTINUING"
+        : submittedIds.has(personId)
+          ? "PENDING"
+          : "NOT_RETURNING";
 
     rows.push({
       personId,
@@ -214,6 +280,8 @@ export async function transitionView(viewerPersonId: string): Promise<Transition
       ].sort((a, b) => a.code.localeCompare(b.code)),
       role: personMemberships.some((m) => m.kind === "DIRECTOR") ? "DIRECTOR" : "VOLUNTEER",
       bucket,
+      continuing,
+      hasSubmittedApplication: submittedIds.has(personId),
       hasDraftApplication: draftIds.has(personId),
       withdrewApplication: withdrawnIds.has(personId),
       flagged: flag !== null,

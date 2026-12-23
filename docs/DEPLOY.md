@@ -206,6 +206,7 @@ route whose caller is a machine:
 | --- | --- | --- | --- |
 | `/api/calendar/[token]` | Google / Apple / Outlook, polling from their own servers | No | Yes |
 | `/api/public/clinic-days` | `havenfreeclinic.org` visitors' browsers, cross-origin `fetch()` | No | **No -- needs one** |
+| `/api/public/directors` and `/api/public/directors/*/photo` | The same visitors' browsers: a `fetch()`, then one `<img>` per director | No | **No -- needs one** |
 | `/api/cron/*` | cron-job.org | No | Not from an arbitrary client (see below) |
 
 The cross-origin case is the least obvious of the three. The *visitor* is in a real

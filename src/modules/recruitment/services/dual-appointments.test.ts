@@ -6,6 +6,7 @@ import { RecruitmentAuthError, listApplicantsForReview, revokeAcceptance } from 
 import { listConflicts, releaseDecisions, releaseSummary } from "./decisions";
 import { contractDepartmentContext, createOrResendContract, listOnboardingRows } from "./onboarding";
 import { promoteContracts } from "./promotion";
+import { decideWithoutInterview } from "./interview-decisions";
 import { RoutingError, rejectApplication, routeApplication } from "./routing";
 import {
   DualAppointmentError,
@@ -130,14 +131,6 @@ describe("requests and approvals", () => {
     await expect(
       requestDualAppointment(s.manager.id, { applicationId: s.app.id, departmentCode: "FOOD" }),
     ).rejects.toThrow(/already routed/);
-  });
-
-  it("applies to volunteer cycles only", async () => {
-    const s = await seed();
-    await prisma.recruitmentCycle.update({ where: { id: s.cycle.id }, data: { track: "DIRECTOR" } });
-    await expect(
-      requestDualAppointment(s.manager.id, { applicationId: s.app.id, departmentCode: "QAQI" }),
-    ).rejects.toThrow(/volunteer cycles/);
   });
 
   it("a cancelled dual appointment frees its slot", async () => {
@@ -378,5 +371,130 @@ describe("onboarding and promotion", () => {
       await prisma.termMembership.count({ where: { personId: person.id, termId: s.term.id, departmentId: s.qaqi.id, status: "ACTIVE" } }),
     ).toBe(1);
     await expect(cancelDualAppointment(s.manager.id, req.id)).rejects.toThrow(/roster/);
+  });
+});
+
+/**
+ * A director cycle: SRHD and PCAR each interviewed the same applicant and each
+ * accepted them, which is the case where one person directs one department and
+ * covers shifts in another.
+ */
+async function seedDirectorPair() {
+  const s = await seed();
+  const srhd = await prisma.department.create({ data: { code: "SRHD", name: "Sexual and Reproductive Health" } });
+  const pcar = await prisma.department.create({ data: { code: "PCAR", name: "Clinical Advisors" } });
+  const cycle = await prisma.recruitmentCycle.create({
+    data: {
+      track: "DIRECTOR", termId: s.term.id, title: "Director Winter 2027", publicSlug: `d-${Math.random()}`,
+      departments: ["SRHD", "PCAR", "QAQI"], createdById: s.manager.id, status: "CLOSED",
+    },
+  });
+  const applicant = await prisma.applicant.create({
+    data: { cycleId: cycle.id, firstName: "Taylor", lastName: "Reed", email: "taylor@yale.edu", emailLower: "taylor@yale.edu", netId: "tr123" },
+  });
+  const app = await prisma.application.create({
+    data: {
+      cycleId: cycle.id, applicantId: applicant.id, answers: {}, applicantType: "NEW",
+      departmentChoices: ["SRHD", "PCAR"], submittedAt: new Date(),
+    },
+  });
+  await decideWithoutInterview(app.id, "SRHD", "ACCEPT", s.manager.id, null);
+  await decideWithoutInterview(app.id, "PCAR", "ACCEPT", s.manager.id, null);
+  return { ...s, srhd, pcar, directorCycle: cycle, directorApp: app };
+}
+
+const acceptanceOf = (applicationId: string, departmentCode: string) =>
+  prisma.acceptance.findUniqueOrThrow({ where: { applicationId_departmentCode: { applicationId, departmentCode } } });
+
+const rosterOf = async (email: string, termId: string) => {
+  const person = await prisma.person.findFirstOrThrow({ where: { contactEmail: email } });
+  const rows = await prisma.termMembership.findMany({
+    where: { personId: person.id, termId, status: "ACTIVE" },
+    select: { kind: true, department: { select: { code: true } } },
+  });
+  return rows.map((m) => `${m.department.code}:${m.kind}`).sort();
+};
+
+describe("director cycles", () => {
+  it("two departments accepting one director is a conflict that keeping both settles", async () => {
+    const s = await seedDirectorPair();
+    expect(await listConflicts(s.directorCycle.id, "test-viewer")).toMatchObject([
+      { applicationId: s.directorApp.id, canBecomeDualAppointment: true, secondDepartmentCodes: ["PCAR"] },
+    ]);
+    const kept = await requestDualAppointment(s.manager.id, { applicationId: s.directorApp.id, departmentCode: "PCAR" });
+    expect(kept).toMatchObject({ status: "APPROVED", roster: "at_promotion" });
+    expect(await listConflicts(s.directorCycle.id, "test-viewer")).toEqual([]);
+    expect(await listDualAppointments({ cycleId: s.directorCycle.id }, s.manager.id)).toMatchObject([
+      { departmentCode: "PCAR", otherAcceptedCodes: ["SRHD"], status: "APPROVED" },
+    ]);
+  });
+
+  it("offers the department still waiting as the second one once the other has started onboarding", async () => {
+    const s = await seedDirectorPair();
+    const pcar = await acceptanceOf(s.directorApp.id, "PCAR");
+    await prisma.onboardingContract.create({
+      data: { acceptanceId: pcar.id, token: "tok", firstName: "Taylor", lastName: "Reed", email: "taylor@yale.edu" },
+    });
+    const [conflict] = await listConflicts(s.directorCycle.id, "test-viewer");
+    expect(conflict.secondDepartmentCodes).toEqual(["SRHD"]);
+  });
+
+  it("onboards on one form and lands on both rosters as a director", async () => {
+    const s = await seedDirectorPair();
+    const srhd = await acceptanceOf(s.directorApp.id, "SRHD");
+    await expect(createOrResendContract(srhd.id, s.manager.id, "https://hub.test")).rejects.toThrow(/more than one department/);
+    await requestDualAppointment(s.manager.id, { applicationId: s.directorApp.id, departmentCode: "PCAR" });
+
+    const contract = await createOrResendContract(srhd.id, s.manager.id, "https://hub.test");
+    await prisma.onboardingContract.update({ where: { id: contract.id }, data: { status: "SUBMITTED", submittedAt: new Date() } });
+    expect(await promoteContracts([contract.id], s.manager.id)).toMatchObject({ failed: 0, skipped: 0 });
+    expect(await rosterOf("taylor@yale.edu", s.term.id)).toEqual(["PCAR:DIRECTOR", "SRHD:DIRECTOR"]);
+  });
+
+  it("keeping both after promotion adds the second directorship and retires a volunteer row there", async () => {
+    const s = await seedDirectorPair();
+    await prisma.acceptance.deleteMany({ where: { applicationId: s.directorApp.id, departmentCode: "PCAR" } });
+    const srhd = await acceptanceOf(s.directorApp.id, "SRHD");
+    const contract = await createOrResendContract(srhd.id, s.manager.id, "https://hub.test");
+    await prisma.onboardingContract.update({ where: { id: contract.id }, data: { status: "SUBMITTED", submittedAt: new Date() } });
+    await promoteContracts([contract.id], s.manager.id);
+    const person = await prisma.person.findFirstOrThrow({ where: { contactEmail: "taylor@yale.edu" } });
+    await prisma.termMembership.create({ data: { personId: person.id, termId: s.term.id, departmentId: s.pcar.id, kind: "VOLUNTEER" } });
+    await prisma.acceptance.create({ data: { applicationId: s.directorApp.id, departmentCode: "PCAR", approvedById: s.manager.id } });
+
+    const kept = await requestDualAppointment(s.manager.id, { applicationId: s.directorApp.id, departmentCode: "PCAR" });
+    expect(kept.roster).toBe("added");
+    expect(await rosterOf("taylor@yale.edu", s.term.id)).toEqual(["PCAR:DIRECTOR", "SRHD:DIRECTOR"]);
+  });
+
+  it("is a manager's call, and only for a department that accepted them", async () => {
+    const s = await seedDirectorPair();
+    await expect(
+      requestDualAppointment(s.director.id, { applicationId: s.directorApp.id, departmentCode: "QAQI", reason: "Please" }),
+    ).rejects.toThrow(RecruitmentAuthError);
+    await expect(
+      requestDualAppointment(s.manager.id, { applicationId: s.directorApp.id, departmentCode: "QAQI" }),
+    ).rejects.toThrow(/QAQI has not accepted them/);
+    await prisma.acceptance.deleteMany({ where: { applicationId: s.directorApp.id, departmentCode: "SRHD" } });
+    await expect(
+      requestDualAppointment(s.manager.id, { applicationId: s.directorApp.id, departmentCode: "PCAR" }),
+    ).rejects.toThrow(/only department that accepted/);
+  });
+
+  it("cancelling goes back to the conflict and keeps each department's own decision", async () => {
+    const s = await seedDirectorPair();
+    const kept = await requestDualAppointment(s.manager.id, { applicationId: s.directorApp.id, departmentCode: "PCAR" });
+    await cancelDualAppointment(s.manager.id, kept.id);
+    expect(await acceptedCodes(s.directorApp.id)).toEqual(["PCAR", "SRHD"]);
+    expect(await listConflicts(s.directorCycle.id, "test-viewer")).toHaveLength(1);
+  });
+
+  it("a department changing its decision cancels the approval behind it", async () => {
+    const s = await seedDirectorPair();
+    const kept = await requestDualAppointment(s.manager.id, { applicationId: s.directorApp.id, departmentCode: "PCAR" });
+    await decideWithoutInterview(s.directorApp.id, "PCAR", "REJECT", s.manager.id, null);
+    expect((await prisma.dualAppointment.findUniqueOrThrow({ where: { id: kept.id } })).status).toBe("CANCELLED");
+    await decideWithoutInterview(s.directorApp.id, "PCAR", "ACCEPT", s.manager.id, null);
+    expect(await listConflicts(s.directorCycle.id, "test-viewer")).toHaveLength(1);
   });
 });

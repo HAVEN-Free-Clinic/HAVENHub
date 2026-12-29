@@ -99,14 +99,12 @@ export default async function DecisionsPage({ params }: {
                   {c.applicantName}
                 </TextLink>{" "}
                 accepted by {c.departments.join(" + ")}
-                {/* The other way to resolve a conflict: keep both, when a strong
-                    volunteer really should serve in two departments. Revoking one
-                    is still on the applicant page. */}
-                {c.canBecomeDualAppointment && (
+                {/* The other way to resolve a conflict: keep both, when someone
+                    really should serve in two departments. Revoking one is still
+                    on the applicant page. */}
+                {c.canBecomeDualAppointment && c.secondDepartmentCodes.length > 0 && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {c.departments
-                      .filter((d) => d !== c.routedDepartmentCode)
-                      .map((d) => (
+                    {c.secondDepartmentCodes.map((d) => (
                         <form key={d} action={keepBothDepartmentsAction.bind(null, id)}>
                           <input type="hidden" name="applicationId" value={c.applicationId} />
                           <input type="hidden" name="departmentCode" value={d} />
@@ -114,7 +112,7 @@ export default async function DecisionsPage({ params }: {
                             Keep both ({d} as dual appointment)
                           </SubmitButton>
                         </form>
-                      ))}
+                    ))}
                   </div>
                 )}
               </li>

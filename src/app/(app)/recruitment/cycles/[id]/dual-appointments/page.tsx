@@ -37,8 +37,12 @@ import {
 } from "./actions";
 
 /**
- * Dual appointments for one volunteer cycle: volunteers accepted into a second
- * department alongside the one their application routes to.
+ * Dual appointments for one cycle: people accepted into a second department
+ * alongside their first.
+ *
+ * On a director cycle this is a manager's list of who serves in two departments.
+ * They are kept from the Decisions page once both departments accept them, so
+ * there is nothing to request or add here.
  *
  * Two audiences on one page. A department director asks for volunteers they
  * want (their own current volunteers who applied elsewhere are suggested) and
@@ -69,15 +73,17 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
     prisma.recruitmentCycle.findUnique({ where: { id }, select: { id: true, title: true, track: true, status: true } }),
     reviewScope(session.personId),
   ]);
-  if (!cycle || cycle.track !== "VOLUNTEER") notFound();
+  if (!cycle) notFound();
   const isManager = scope.all;
+  const isDirectorCycle = cycle.track === "DIRECTOR";
+  if (isDirectorCycle && !isManager) notFound();
   // The tab's own gate (cycle-nav.ts): a recruitment manager, or a director.
   if (!isManager && scope.departmentCodes.length === 0) notFound();
 
   const [rows, suggestions, applicantOptions, departments, zone] = await Promise.all([
     listDualAppointments({ cycleId: id }, session.personId),
     listDualAppointmentSuggestions(id, session.personId),
-    isManager ? listDualAppointmentApplicantOptions(id, session.personId) : Promise.resolve([]),
+    isManager && !isDirectorCycle ? listDualAppointmentApplicantOptions(id, session.personId) : Promise.resolve([]),
     prisma.department.findMany({
       where: isManager ? { isActive: true } : { isActive: true, code: { in: scope.departmentCodes } },
       select: { code: true, name: true },
@@ -105,7 +111,9 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
       <PageHeader
         title="Dual appointments"
         description={
-          isManager
+          isDirectorCycle
+            ? "Directors serving in two departments. When two departments accept the same person, keep both on the Decisions page: one acceptance email, one onboarding form, both rosters."
+            : isManager
             ? "Volunteers accepted into a second department. Directors ask for a volunteer they want; you approve or decline. Approving accepts them into both departments: one acceptance email, one onboarding form, both rosters."
             : "Ask for a strong volunteer to serve in your department as well as the one they applied to. A recruitment manager approves each request."
         }
@@ -115,7 +123,7 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
         <Alert tone="info">This cycle is {cycle.status.toLowerCase()}, so dual appointments cannot be requested or approved.</Alert>
       )}
 
-      <section className="space-y-3">
+      {!isDirectorCycle && <section className="space-y-3">
         <SectionHeader>Waiting for approval</SectionHeader>
         {pending.length === 0 ? (
           <Card pad={false}>
@@ -166,7 +174,7 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
             </tbody>
           </Table>
         )}
-      </section>
+      </section>}
 
       <section className="space-y-3">
         <SectionHeader>Approved</SectionHeader>
@@ -178,7 +186,7 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
           <Table>
             <THead>
               <TR>
-                <TH>Volunteer</TH>
+                <TH>{isDirectorCycle ? "Director" : "Volunteer"}</TH>
                 <TH>Departments</TH>
                 <TH>Onboarding</TH>
                 <TH>Approved</TH>
@@ -194,7 +202,9 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
                   </TD>
                   <TD>
                     <div className="flex flex-wrap items-center gap-1">
-                      {r.routedDepartmentCode && <Badge>{r.routedDepartmentCode}</Badge>}
+                      {(isDirectorCycle ? r.otherAcceptedCodes : r.routedDepartmentCode ? [r.routedDepartmentCode] : []).map((code) => (
+                        <Badge key={code}>{code}</Badge>
+                      ))}
                       <Badge tone="brand">{r.departmentCode}</Badge>
                     </div>
                   </TD>
@@ -258,7 +268,7 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
         </section>
       )}
 
-      {open && departments.length > 0 && (
+      {open && !isDirectorCycle && departments.length > 0 && (
         <Card className="space-y-4">
           <SectionHeader>{isManager ? "Add a dual appointment" : "Ask for a volunteer"}</SectionHeader>
           <p className="text-sm text-muted-foreground">
@@ -310,7 +320,7 @@ export default async function DualAppointmentsPage({ params }: { params: Promise
           <Table>
             <THead>
               <TR>
-                <TH>Volunteer</TH>
+                <TH>{isDirectorCycle ? "Director" : "Volunteer"}</TH>
                 <TH>Department</TH>
                 <TH>Outcome</TH>
                 <TH>Note</TH>

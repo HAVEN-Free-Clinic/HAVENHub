@@ -1,5 +1,5 @@
 import type { Interview } from "@prisma/client";
-import { prisma } from "@/platform/db";
+import { prisma, type TransactionClient } from "@/platform/db";
 import { recordAudit } from "@/platform/audit";
 import { reviewScope, RecruitmentAuthError, AcceptanceError } from "./review";
 import { InterviewError } from "./interviews";
@@ -9,6 +9,22 @@ import { isOwnApplication } from "../engine/own-application";
 import { ACTIVE_DIRECTOR_OFFERS, directorDepartments, isInterviewUnderWay } from "../engine/interview-mode";
 
 export type InterviewOutcome = "ACCEPT" | "REJECT" | "WAITLIST";
+
+/**
+ * A department that no longer accepts someone cannot stay approved as their
+ * second department (services/dual-appointments.ts). Left behind, the approval
+ * would quietly settle the conflict if that department accepted them again.
+ */
+async function cancelKeptSecondDepartment(
+  tx: TransactionClient,
+  iv: { applicationId: string; departmentCode: string },
+  actorId: string,
+): Promise<void> {
+  await tx.dualAppointment.updateMany({
+    where: { applicationId: iv.applicationId, departmentCode: iv.departmentCode, status: "APPROVED" },
+    data: { status: "CANCELLED", decidedById: actorId, decidedAt: new Date(), decisionNote: "Department decision changed." },
+  });
+}
 
 export async function decideInterview(
   interviewId: string,
@@ -85,6 +101,7 @@ export async function decideInterview(
           throw new AcceptanceError("This applicant has already been emailed their acceptance or started onboarding. Rescind the acceptance before changing this decision.");
         }
       }
+      await cancelKeptSecondDepartment(tx, iv, deciderId);
     }
     // #106: gate the terminal write on the decision we read. Without it, a REJECT
     // whose acceptance-teardown read missed a concurrent ACCEPT (committed after
@@ -259,6 +276,7 @@ export async function clearInterviewDecision(interviewId: string, actorId: strin
         throw new AcceptanceError("This applicant has already been emailed their acceptance or started onboarding. Rescind the acceptance instead.");
       }
     }
+    await cancelKeptSecondDepartment(tx, iv, actorId);
     const claimed = await tx.interview.updateMany({
       where: { id: interviewId, decision: iv.decision },
       data: { decision: "PENDING", decidedById: null, decidedAt: null },

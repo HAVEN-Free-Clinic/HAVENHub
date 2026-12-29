@@ -199,11 +199,12 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
   // Dual departments that declined before this one, for the fallback note.
   const declinedEarlier = app.dualRoleDeclinedBy.filter((c) => c !== app.routedDepartmentCode);
   const interviewedDepts = new Set(existingInterviews.map((i) => i.departmentCode));
-  // Dual appointments (services/dual-appointments.ts). Volunteer cycles only.
+  // Dual appointments (services/dual-appointments.ts). On a director cycle they
+  // are made from the Decisions page, so this card only shows and undoes them.
   // Shown to recruitment managers and to directors; the list is already scoped
   // to what this viewer may see.
   const dualRows: DualAppointmentRow[] =
-    app.cycle.track === "VOLUNTEER" && (scope.all || scope.departmentCodes.length > 0)
+    scope.all || scope.departmentCodes.length > 0
       ? await listDualAppointments({ cycleId: id, applicationId }, person.personId)
       : [];
   // Departments already in play for them, and whether that plus the routed one
@@ -917,7 +918,9 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
             <Card>
               <SectionHeader>Dual appointment</SectionHeader>
               <p className="mt-2 text-xs text-subtle-foreground">
-                Accepting a strong volunteer into a second department as well. A director asks; a recruitment manager approves.
+                {app.cycle.track === "DIRECTOR"
+                  ? "Accepted by two departments, and a recruitment manager kept both."
+                  : "Accepting a strong volunteer into a second department as well. A director asks; a recruitment manager approves."}
               </p>
               {dualRows.length > 0 && (
                 <ul className="mt-3 space-y-3 text-sm">

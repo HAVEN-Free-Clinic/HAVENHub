@@ -2,7 +2,7 @@
 
 /**
  * EpicPersonPicker: pick one or more active people to attach an Epic request to.
- * A department Select scopes a checkbox list; selections persist across
+ * Search every department by name, or choose one from the Select; selections persist across
  * department switches and render as removable chips. Selected ids are emitted
  * as hidden inputs named "personIds" for the enclosing server-action form.
  *
@@ -10,11 +10,13 @@
  */
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
-import type { DepartmentWithMembers, MemberLite } from "@/modules/support/services/itcm";
+import type { DepartmentWithMembers } from "@/modules/support/services/itcm";
 import { Select } from "@/platform/ui/select";
-import { Field } from "@/platform/ui/input";
+import { Field, Input } from "@/platform/ui/input";
+import { searchMembers, type MemberMatch } from "@/modules/support/member-search";
 import { Checkbox, CheckboxGroup } from "@/platform/ui/checkbox";
 import { Button } from "@/platform/ui/button";
+import { EmptyState } from "@/platform/ui/empty-state";
 
 type QuickAdd = { id: string; name: string | null };
 
@@ -26,16 +28,19 @@ export function EpicPersonPicker({
   quickAdd?: QuickAdd;
 }) {
   const [deptId, setDeptId] = useState<string>("");
+  const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Map<string, string>>(new Map());
 
   const dept = useMemo(
     () => departments.find((d) => d.department.id === deptId),
     [departments, deptId]
   );
-  const members: MemberLite[] = useMemo(
-    () => (dept ? [...dept.directors, ...dept.volunteers] : []),
-    [dept]
-  );
+  const searching = search.trim() !== "";
+  const members: MemberMatch[] = useMemo(() => {
+    if (searching) return searchMembers(departments, search);
+    if (!dept) return [];
+    return [...dept.directors, ...dept.volunteers].map((person) => ({ person, departmentCodes: [] }));
+  }, [departments, dept, search, searching]);
 
   function toggle(id: string, name: string | null) {
     setSelected((prev) => {
@@ -59,8 +64,31 @@ export function EpicPersonPicker({
         </Button>
       )}
 
-      <Field label="Department">
-        <Select value={deptId} onChange={(e) => setDeptId(e.target.value)}>
+      <Field label="Search by name">
+        <Input
+          type="search"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setDeptId("");
+          }}
+          // Enter would submit the form around this picker.
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.preventDefault();
+          }}
+          placeholder="Name, NetID, email, or Epic ID"
+          autoComplete="off"
+        />
+      </Field>
+
+      <Field label="Or choose a department">
+        <Select
+          value={deptId}
+          onChange={(e) => {
+            setDeptId(e.target.value);
+            setSearch("");
+          }}
+        >
           <option value="">Select a department…</option>
           {departments.map((d) => (
             <option key={d.department.id} value={d.department.id}>
@@ -70,14 +98,18 @@ export function EpicPersonPicker({
         </Select>
       </Field>
 
+      {searching && members.length === 0 && (
+        <EmptyState inline>No one matches that search.</EmptyState>
+      )}
+
       {members.length > 0 && (
-        // hideLegend: the Department select above is the only thing on screen
-        // that hints at what this list is, and it names nothing to a screen
+        // hideLegend: the search box and Select above are the only things on screen
+        // that hint at what this list is, and it names nothing to a screen
         // reader. The styled scroll box stays the untouched child so none of
         // its classes meet the primitive's.
         <CheckboxGroup legend="Members to add" hideLegend>
           <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-border p-2">
-            {members.map((m) => (
+            {members.map(({ person: m, departmentCodes }) => (
               <Checkbox
                 key={m.id}
                 checked={selected.has(m.id)}
@@ -85,6 +117,9 @@ export function EpicPersonPicker({
                 label={
                   <span className="flex items-center gap-2">
                     {m.name}
+                    {departmentCodes.length > 0 && (
+                      <span className="text-xs text-subtle-foreground">{departmentCodes.join(", ")}</span>
+                    )}
                     {m.epicId && (
                       <span className="text-xs text-subtle-foreground">{m.epicId}</span>
                     )}

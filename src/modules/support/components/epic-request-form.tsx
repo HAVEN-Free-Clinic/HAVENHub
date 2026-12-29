@@ -5,7 +5,7 @@
  *
  * Renders a three-step form:
  *   1. Select authorizer (CC / RT / JC) and request type (5 options)
- *   2. Select person(s) from the department/member tree
+ *   2. Select person(s) by department, or by searching for a name
  *   3. Review the generated email draft and download the PDF (+ spreadsheet
  *      for bulk requests)
  *
@@ -20,7 +20,9 @@
 import { useState, useMemo } from "react";
 import type { DepartmentWithMembers, EpicAuthorizer, MemberLite, PendingDeactivation } from "@/modules/support/services/itcm";
 import type { EpicRequestType as RequestType } from "@/modules/support/epic-request-types";
+import { memberMatches, searchMembers } from "@/modules/support/member-search";
 import { runEpicGeneration } from "./epic-generate-client";
+import { EpicEmailDraft } from "./epic-email-draft";
 import { Button } from "@/platform/ui/button";
 import { Select } from "@/platform/ui/select";
 import { Input, Field } from "@/platform/ui/input";
@@ -28,7 +30,6 @@ import { Card } from "@/platform/ui/card";
 import { Alert } from "@/platform/ui/alert";
 import { Badge } from "@/platform/ui/badge";
 import { Checkbox } from "@/platform/ui/checkbox";
-import { CopyButton } from "@/platform/ui/copy-button";
 import { SectionHeader } from "@/platform/ui/section-header";
 import { EmptyState } from "@/platform/ui/empty-state";
 import { TextLink } from "@/platform/ui/text-link";
@@ -65,6 +66,9 @@ export function EpicRequestForm({ departments, pendingDeactivations, authorizers
   // Step 2: person selection. For bulk requests, selections persist across
   // department switches so people from multiple departments can be picked together.
   const [selectedDeptId, setSelectedDeptId] = useState<string>("");
+  // Search covers every department. It and the department list are two ways to
+  // find someone, so using one clears the other.
+  const [search, setSearch] = useState("");
   const [selectedPeopleIds, setSelectedPeopleIds] = useState<Set<string>>(new Set());
   const [selectedPeopleMap, setSelectedPeopleMap] = useState<Map<string, MemberLite>>(new Map());
 
@@ -85,12 +89,17 @@ export function EpicRequestForm({ departments, pendingDeactivations, authorizers
     [departments, selectedDeptId]
   );
 
-  // All selectable members for the current request type.
-  // Directors and volunteers are shown separately since mirror logic is role-specific.
-  const allMembers: MemberLite[] = useMemo(() => {
-    if (!selectedDept) return [];
-    return [...selectedDept.directors, ...selectedDept.volunteers];
-  }, [selectedDept]);
+  const searching = search.trim() !== "";
+  const matches = useMemo(() => searchMembers(departments, search), [departments, search]);
+
+  const shownDeactivations = useMemo(
+    () => pendingDeactivations.filter((p) => memberMatches(p, search)),
+    [pendingDeactivations, search]
+  );
+
+  // An individual request needs a department before it lists anyone. A bulk
+  // request lists everyone until a department is chosen.
+  const shownDepartments = selectedDept ? [selectedDept] : isBulk ? departments : [];
 
   function togglePerson(id: string, person: MemberLite) {
     // Clear any prior generation feedback: an error/warning naming the previously
@@ -269,12 +278,49 @@ export function EpicRequestForm({ departments, pendingDeactivations, authorizers
       <Card pad={false} className="p-6 space-y-5">
         <SectionHeader level="title">2. Select {isBulk ? "people" : "person"}</SectionHeader>
 
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Search by name">
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setSelectedDeptId("");
+              }}
+              placeholder="Name, NetID, email, or Epic ID"
+              autoComplete="off"
+            />
+          </Field>
+          {!isDeactivate && (
+            <Field label="Or choose a department">
+              <Select
+                value={selectedDeptId}
+                onChange={(e) => {
+                  setSelectedDeptId(e.target.value);
+                  setSearch("");
+                }}
+              >
+                <option value="">{isBulk ? "All departments" : "Choose a department"}</option>
+                {departments.map((d) => (
+                  <option key={d.department.id} value={d.department.id}>
+                    {d.department.code}: {d.department.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </div>
+
         {isDeactivate ? (
           <div className="space-y-1">
-            {pendingDeactivations.length === 0 && (
-              <EmptyState inline>No people are awaiting Epic deactivation.</EmptyState>
+            {shownDeactivations.length === 0 && (
+              <EmptyState inline>
+                {pendingDeactivations.length === 0
+                  ? "No people are awaiting Epic deactivation."
+                  : "No one awaiting deactivation matches that search."}
+              </EmptyState>
             )}
-            {pendingDeactivations.map((p) => (
+            {shownDeactivations.map((p) => (
               <PersonRow
                 key={p.id}
                 person={{ id: p.id, name: p.name, netId: p.netId, contactEmail: p.contactEmail, epicId: p.epicId, kind: "VOLUNTEER" }}
@@ -283,122 +329,43 @@ export function EpicRequestForm({ departments, pendingDeactivations, authorizers
               />
             ))}
           </div>
-        ) : isBulk ? (
+        ) : searching ? (
+          <div className="space-y-1">
+            {matches.length === 0 && <EmptyState inline>No one matches that search.</EmptyState>}
+            {matches.map(({ person, departmentCodes }) => (
+              <PersonRow
+                key={person.id}
+                person={person}
+                departments={departmentCodes.join(", ")}
+                selected={selectedPeopleIds.has(person.id)}
+                onToggle={() => togglePerson(person.id, person)}
+              />
+            ))}
+          </div>
+        ) : (
           <div className="space-y-6">
-            {departments.map((d) => (
+            {shownDepartments.map((d) => (
               <div key={d.department.id} className="space-y-3">
                 <p className="text-sm font-semibold text-foreground">
                   {d.department.code}: {d.department.name}
                 </p>
-                {d.directors.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                      Directors
-                    </p>
-                    <div className="space-y-1">
-                      {d.directors.map((p) => (
-                        <PersonRow
-                          key={p.id}
-                          person={p}
-                          selected={selectedPeopleIds.has(p.id)}
-                          onToggle={() => togglePerson(p.id, p)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {d.volunteers.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                      Volunteers
-                    </p>
-                    <div className="space-y-1">
-                      {d.volunteers.map((p) => (
-                        <PersonRow
-                          key={p.id}
-                          person={p}
-                          selected={selectedPeopleIds.has(p.id)}
-                          onToggle={() => togglePerson(p.id, p)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <MemberGroup title="Directors" members={d.directors} selectedIds={selectedPeopleIds} onToggle={togglePerson} />
+                <MemberGroup title="Volunteers" members={d.volunteers} selectedIds={selectedPeopleIds} onToggle={togglePerson} />
                 {d.directors.length === 0 && d.volunteers.length === 0 && (
                   <EmptyState inline>No active members in this department.</EmptyState>
                 )}
               </div>
             ))}
           </div>
-        ) : (
-          <>
-            <Field label="Department">
-              <Select
-                value={selectedDeptId}
-                onChange={(e) => {
-                  setSelectedDeptId(e.target.value);
-                  setSelectedPeopleIds(new Set());
-                  setSelectedPeopleMap(new Map());
-                  setError(null);
-                  setTrackingWarning(null);
-                }}
-              >
-                <option value="">Choose a department</option>
-                {departments.map((d) => (
-                  <option key={d.department.id} value={d.department.id}>
-                    {d.department.code}: {d.department.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            {selectedDept && (
-              <div className="space-y-4">
-                {selectedDept.directors.length > 0 && (
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                      Directors
-                    </p>
-                    <div className="space-y-1">
-                      {selectedDept.directors.map((p) => (
-                        <PersonRow
-                          key={p.id}
-                          person={p}
-                          selected={selectedPeopleIds.has(p.id)}
-                          onToggle={() => togglePerson(p.id, p)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {selectedDept.volunteers.length > 0 && (
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                      Volunteers
-                    </p>
-                    <div className="space-y-1">
-                      {selectedDept.volunteers.map((p) => (
-                        <PersonRow
-                          key={p.id}
-                          person={p}
-                          selected={selectedPeopleIds.has(p.id)}
-                          onToggle={() => togglePerson(p.id, p)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {allMembers.length === 0 && (
-                  <EmptyState inline>No active members in this department.</EmptyState>
-                )}
-              </div>
-            )}
-          </>
         )}
 
         {selectedPeopleIds.size > 0 && (
           <p className="text-sm text-foreground-soft">
-            {selectedPeopleIds.size} {selectedPeopleIds.size === 1 ? "person" : "people"} selected
+            {/* An individual pick can scroll out of the list when the search
+                changes, so say who it is, not only that there is one. */}
+            {isBulk
+              ? `${selectedPeopleIds.size} ${selectedPeopleIds.size === 1 ? "person" : "people"} selected`
+              : `Selected: ${[...selectedPeopleMap.values()].map((p) => p.name).join(", ")}`}
           </p>
         )}
 
@@ -454,25 +421,7 @@ export function EpicRequestForm({ departments, pendingDeactivations, authorizers
         {emailDraft && (
           <div className="space-y-3">
             <p className="text-sm font-semibold text-foreground-soft">Email draft</p>
-            <div className="rounded-xl border border-border bg-muted p-4 space-y-2">
-              <div className="text-xs text-muted-foreground font-medium">
-                To: <span className="text-foreground-soft">helpdesk@ynhh.org</span>
-              </div>
-              <div className="text-xs text-muted-foreground font-medium">
-                Subject: <span className="text-foreground-soft">{emailDraft.subject}</span>
-              </div>
-              <pre className="text-sm text-foreground-soft whitespace-pre-wrap font-sans mt-3 leading-relaxed">
-                {emailDraft.body}
-              </pre>
-            </div>
-            {/* The draft is long and generated, so a silent failure would
-                leave the reader retyping it. It earns the errorMessage. */}
-            <CopyButton
-              label="Copy email"
-              size="md"
-              value={`To: helpdesk@ynhh.org\nSubject: ${emailDraft.subject}\n\n${emailDraft.body}`}
-              errorMessage="Copy failed. Select the text above and copy manually."
-            />
+            <EpicEmailDraft subject={emailDraft.subject} body={emailDraft.body} />
           </div>
         )}
       </Card>
@@ -481,15 +430,42 @@ export function EpicRequestForm({ departments, pendingDeactivations, authorizers
 }
 
 // ---------------------------------------------------------------------------
-// PersonRow sub-component
+// Person list sub-components
 // ---------------------------------------------------------------------------
+
+function MemberGroup({
+  title,
+  members,
+  selectedIds,
+  onToggle,
+}: {
+  title: string;
+  members: MemberLite[];
+  selectedIds: Set<string>;
+  onToggle: (id: string, person: MemberLite) => void;
+}) {
+  if (members.length === 0) return null;
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">{title}</p>
+      <div className="space-y-1">
+        {members.map((p) => (
+          <PersonRow key={p.id} person={p} selected={selectedIds.has(p.id)} onToggle={() => onToggle(p.id, p)} />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function PersonRow({
   person,
+  departments,
   selected,
   onToggle,
 }: {
   person: MemberLite;
+  /** Department codes, shown in search results where no heading says it. */
+  departments?: string;
   selected: boolean;
   onToggle: () => void;
 }) {
@@ -503,6 +479,7 @@ function PersonRow({
       {person.netId && (
         <span className="text-xs text-subtle-foreground">{person.netId}</span>
       )}
+      {departments && <span className="text-xs text-subtle-foreground">{departments}</span>}
       {person.epicId ? (
         <Badge tone="success">Epic: {person.epicId}</Badge>
       ) : (

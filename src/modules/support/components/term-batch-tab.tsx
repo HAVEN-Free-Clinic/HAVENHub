@@ -24,7 +24,6 @@ import { Badge } from "@/platform/ui/badge";
 import { Button } from "@/platform/ui/button";
 import { Card } from "@/platform/ui/card";
 import { Checkbox } from "@/platform/ui/checkbox";
-import { CopyButton } from "@/platform/ui/copy-button";
 import { Field, Input } from "@/platform/ui/input";
 import { SectionHeader } from "@/platform/ui/section-header";
 import { Select } from "@/platform/ui/select";
@@ -40,6 +39,7 @@ import type {
   RollupGroupKind,
 } from "@/modules/support/services/epic-rollup";
 import { runEpicGeneration } from "./epic-generate-client";
+import { EpicEmailDraft } from "./epic-email-draft";
 import { EmptyState } from "@/platform/ui/empty-state";
 
 const GROUPS: RollupGroupKind[] = ["NEW", "MODIFY", "RENEW"];
@@ -232,17 +232,7 @@ export function TermBatchTab({
             The PDF (and spreadsheet, for a multi-person batch) already downloaded. Send this to
             helpdesk@ynhh.org with them attached.
           </p>
-          <p className="text-sm font-medium text-foreground">{draft.subject}</p>
-          <pre className="whitespace-pre-wrap rounded-lg border border-border bg-muted p-3 text-xs text-foreground-soft">
-            {draft.body}
-          </pre>
-          {/* Same call as epic-request-form: a long generated draft, so a
-              silent failure would leave the reader retyping it. */}
-          <CopyButton
-            label="Copy email"
-            value={`To: helpdesk@ynhh.org\nSubject: ${draft.subject}\n\n${draft.body}`}
-            errorMessage="Copy failed. Select the text above and copy manually."
-          />
+          <EpicEmailDraft subject={draft.subject} body={draft.body} />
         </Card>
       )}
     </div>

@@ -17,10 +17,13 @@ export type Conflict = {
   departments: string[];
   /** Where the application is routed, when it is routed at all. */
   routedDepartmentCode: string | null;
-  /** A volunteer application accepted by no more departments than the cap allows
-   *  can be settled by approving the extra ones as dual appointments instead of
-   *  revoking them. */
+  /** An application accepted by no more departments than the cap allows can be
+   *  settled by approving the extra ones as dual appointments instead of revoking
+   *  them. */
   canBecomeDualAppointment: boolean;
+  /** The departments that could be approved as the second one: every accepted
+   *  department except the main one and any already approved. */
+  secondDepartmentCodes: string[];
 };
 
 /** Every summary and send on the Decisions page is cycle-wide, so each refuses
@@ -31,6 +34,7 @@ export async function listConflicts(cycleId: string, viewerId: string): Promise<
     prisma.acceptance.findMany({
       where: { application: { cycleId } },
       include: {
+        contract: { select: { id: true } },
         application: {
           select: {
             routedDepartmentCode: true,
@@ -47,26 +51,33 @@ export async function listConflicts(cycleId: string, viewerId: string): Promise<
     acceptances.map((a) => ({ applicationId: a.applicationId, departmentCode: a.departmentCode })),
     approved,
   );
-  const byApp = new Map<string, Conflict>();
+  const approvedPairs = new Set(approved.map((d) => `${d.applicationId}:${d.departmentCode}`));
+  const byApp = new Map<string, typeof acceptances>();
   for (const a of acceptances) {
     if (!conflictIds.has(a.applicationId)) continue;
-    const existing = byApp.get(a.applicationId);
-    if (existing) {
-      existing.departments.push(a.departmentCode);
-    } else {
-      byApp.set(a.applicationId, {
-        applicationId: a.applicationId,
-        applicantName: `${a.application.applicant.firstName} ${a.application.applicant.lastName}`,
-        departments: [a.departmentCode],
-        routedDepartmentCode: a.application.routedDepartmentCode,
-        canBecomeDualAppointment: a.application.cycle.track === "VOLUNTEER",
-      });
-    }
+    byApp.set(a.applicationId, [...(byApp.get(a.applicationId) ?? []), a]);
   }
-  return [...byApp.values()].map((c) => ({
-    ...c,
-    canBecomeDualAppointment: c.canBecomeDualAppointment && new Set(c.departments).size <= MAX_APPOINTED_DEPARTMENTS,
-  }));
+  return [...byApp.entries()].map(([applicationId, rows]) => {
+    const { application } = rows[0];
+    const departments = rows.map((r) => r.departmentCode);
+    const open = rows.filter((r) => !approvedPairs.has(`${applicationId}:${r.departmentCode}`));
+    // A director application is never routed, so its main department is the one
+    // that is furthest along: onboarding started, then emailed, then accepted
+    // first. The form they already have stays the form they fill in.
+    const main =
+      application.routedDepartmentCode ??
+      (application.cycle.track === "DIRECTOR"
+        ? (open.find((r) => r.contract) ?? open.find((r) => r.emailedAt) ?? open[0])?.departmentCode ?? null
+        : null);
+    return {
+      applicationId,
+      applicantName: `${application.applicant.firstName} ${application.applicant.lastName}`,
+      departments,
+      routedDepartmentCode: application.routedDepartmentCode,
+      canBecomeDualAppointment: new Set(departments).size <= MAX_APPOINTED_DEPARTMENTS,
+      secondDepartmentCodes: open.map((r) => r.departmentCode).filter((code) => code !== main),
+    };
+  });
 }
 
 export async function releaseSummary(cycleId: string, viewerId: string): Promise<{

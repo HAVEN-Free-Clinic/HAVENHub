@@ -88,6 +88,7 @@ describe("cycleNavItems", () => {
       "Applicants",
       "Waitlist",
       "Decisions",
+      "Dual appointments",
       "Interviews",
       "Onboarding",
       "Emails",
@@ -130,6 +131,7 @@ describe("cycleNavItems", () => {
       "Applicants",
       "Waitlist",
       "Decisions",
+      "Dual appointments",
       "Interviews",
     ]);
   });
@@ -147,9 +149,11 @@ describe("cycleNavItems", () => {
       expect(items.map((i) => i.label)).toEqual(["Applicants", "Dual appointments", "Training"]);
     });
 
-    it("never shows on a DIRECTOR cycle, where dual appointments do not apply", () => {
-      const items = cycleNavItems({ cycleId: CYCLE_ID, track: "DIRECTOR", canAccess: true, canManage: true, canReviewAll: true, hasReviewScope: true });
-      expect(items.map((i) => i.label)).not.toContain("Dual appointments");
+    it("shows on a DIRECTOR cycle to a recruitment manager only", () => {
+      const manager = cycleNavItems({ cycleId: CYCLE_ID, track: "DIRECTOR", canAccess: true, canManage: true, canReviewAll: true, hasReviewScope: true });
+      expect(manager.map((i) => i.label)).toContain("Dual appointments");
+      const director = cycleNavItems({ cycleId: CYCLE_ID, track: "DIRECTOR", canAccess: false, canManage: false, canReviewAll: false, hasReviewScope: true });
+      expect(director.map((i) => i.label)).not.toContain("Dual appointments");
     });
   });
 

@@ -79,8 +79,9 @@ export function cycleNavItems(opts: {
   // Like Applicants, the page self-authorizes by review scope rather than
   // recruitment.access, since a director may hold a department and nothing else;
   // the manager half keeps canAccess so this tab obeys the same stacking rule as
-  // Decisions beside it. Volunteer cycles only (services/dual-appointments.ts).
-  if (opts.track === "VOLUNTEER" && ((opts.canAccess && opts.canReviewAll) || opts.hasReviewScope)) {
+  // Decisions beside it. On a director cycle only managers keep someone in two
+  // departments, so only they get the tab (services/dual-appointments.ts).
+  if ((opts.canAccess && opts.canReviewAll) || (opts.track === "VOLUNTEER" && opts.hasReviewScope)) {
     items.push({ label: "Dual appointments", href: `${base}/dual-appointments`, group: "review" });
   }
   if (opts.canAccess && opts.track === "VOLUNTEER" && (opts.canReviewAll || opts.canManage)) {

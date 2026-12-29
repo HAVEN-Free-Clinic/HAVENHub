@@ -32,9 +32,12 @@ import { assertMayActOnApplication, cycleReviewLock } from "./review-lock";
  * person on both rosters. Approving after promotion adds the second membership
  * straight away.
  *
- * Volunteer cycles only. A director-track application is interviewed and
- * decided per department already, and a second directorship is not what this is
- * for.
+ * Director cycles work differently at the front. Each department there already
+ * interviews and accepts for itself, so nobody asks for a director and nothing
+ * mints an acceptance: once two departments have both accepted someone, a
+ * recruitment manager keeps both, and that approval is what stops the pair
+ * counting as a conflict. Everything after it (one email, one form, both
+ * rosters) is the same.
  */
 
 export class DualAppointmentError extends Error {
@@ -117,11 +120,29 @@ function applicantName(app: { applicant: { firstName: string; lastName: string }
 function assertAppointable(app: DualApplication | null | undefined): asserts app is DualApplication {
   if (!app) throw new DualAppointmentError("Application not found.");
   if (app.status !== "SUBMITTED") throw new DualAppointmentError("This application is no longer active.");
-  if (app.cycle.track !== "VOLUNTEER") {
-    throw new DualAppointmentError("Dual appointments apply to volunteer cycles.");
-  }
   if (app.cycle.status === "DRAFT" || app.cycle.status === "ARCHIVED") {
     throw new DualAppointmentError("Dual appointments can only be made on an open or closed cycle.");
+  }
+}
+
+/**
+ * On a director cycle the departments decide first. Keeping both is a manager's
+ * call about two acceptances that already exist, never a way to put someone in
+ * a department that has not accepted them.
+ */
+function assertDirectorPairAccepted(app: DualApplication, departmentCode: string, isManager: boolean): void {
+  if (app.cycle.track !== "DIRECTOR") return;
+  if (!isManager) {
+    throw new RecruitmentAuthError("Only a recruitment manager can keep a director in two departments.");
+  }
+  const accepted = app.acceptances.map((a) => a.departmentCode);
+  if (!accepted.includes(departmentCode)) {
+    throw new DualAppointmentError(
+      `${departmentCode} has not accepted them. Record that department's decision first, then keep both on the Decisions page.`,
+    );
+  }
+  if (!accepted.some((code) => code !== departmentCode)) {
+    throw new DualAppointmentError(`${departmentCode} is the only department that accepted them, so there is nothing to keep both of.`);
   }
 }
 
@@ -149,7 +170,7 @@ function assertRoomFor(app: DualApplication, departmentCode: string, ignoreId?: 
   if (inPlay.size > MAX_APPOINTED_DEPARTMENTS) {
     const already = [...inPlay].filter((c) => c !== departmentCode).sort().join(", ");
     throw new DualAppointmentError(
-      `That would put them in ${inPlay.size} departments (${already}, and ${departmentCode}). A volunteer can serve in ${MAX_APPOINTED_DEPARTMENTS} departments at most.`,
+      `That would put them in ${inPlay.size} departments (${already}, and ${departmentCode}). One person can serve in ${MAX_APPOINTED_DEPARTMENTS} departments at most.`,
     );
   }
   // Every dual appointment in play counts as approved here: the question this
@@ -241,6 +262,7 @@ export async function requestDualAppointment(
   if (app.applicant.applicantPersonId === actorId) {
     throw new RecruitmentAuthError("You can't request a dual appointment on your own application.");
   }
+  assertDirectorPairAccepted(app, departmentCode, isManager);
   const department = await activeDepartment(departmentCode);
   if (app.routedDepartmentCode === departmentCode) {
     throw new DualAppointmentError(`This application is already routed to ${departmentCode}.`);
@@ -425,6 +447,10 @@ export async function declineDualAppointment(
  * while the second acceptance is still just an acceptance: once it carries the
  * onboarding contract, or the person is on the roster, there is real data
  * behind it and the undo has to go through Onboarding or the term roster.
+ *
+ * On a director cycle the acceptance came from the department's own decision,
+ * so undoing the approval leaves it in place and the pair goes back to being a
+ * conflict on the Decisions page.
  */
 export async function cancelDualAppointment(
   actorId: string,
@@ -462,6 +488,7 @@ export async function cancelDualAppointment(
   }
 
   const decisionNote = trimmed(note);
+  const removesAcceptance = row.status === "APPROVED" && acceptance != null && app.cycle.track === "VOLUNTEER";
   await prisma.$transaction(async (tx) => {
     const claimed = await tx.dualAppointment.updateMany({
       where: { id: row.id, status: row.status },
@@ -470,7 +497,7 @@ export async function cancelDualAppointment(
     if (claimed.count === 0) {
       throw new DualAppointmentError("That dual appointment just changed. Refresh and try again.");
     }
-    if (row.status === "APPROVED" && acceptance) {
+    if (removesAcceptance && acceptance) {
       // Only while it still has no contract: one created since the read above
       // makes this remove nothing, and the whole cancel rolls back.
       const removed = await tx.acceptance.deleteMany({ where: { id: acceptance.id, contract: { is: null } } });
@@ -488,7 +515,7 @@ export async function cancelDualAppointment(
     entityType: "DualAppointment",
     entityId: row.id,
     before: { status: row.status },
-    after: { applicationId: app.id, departmentCode: row.departmentCode, note: decisionNote, acceptanceRemoved: row.status === "APPROVED" && acceptance != null },
+    after: { applicationId: app.id, departmentCode: row.departmentCode, note: decisionNote, acceptanceRemoved: removesAcceptance },
   });
   if (row.requestedById !== actorId) {
     const department = await prisma.department.findUnique({ where: { code: row.departmentCode }, select: { name: true } });
@@ -503,7 +530,7 @@ export async function cancelDualAppointment(
 }
 
 /**
- * Put an already-promoted volunteer on the second department's roster.
+ * Put an already-promoted person on the second department's roster.
  *
  * Promotion is what normally does this, so the only time it runs here is when
  * the approval lands after promotion. Best-effort in the sense that the approval
@@ -517,12 +544,13 @@ async function addToRosterIfPromoted(
 ): Promise<RosterOutcome> {
   const personId = app.acceptances.find((a) => a.contract?.status === "PROMOTED")?.contract?.promotedPersonId;
   if (!personId) return "at_promotion";
+  const kind = app.cycle.track;
   try {
     await addMembership(actorId, {
       personId,
       termId: app.cycle.termId,
       departmentId: department.id,
-      kind: "VOLUNTEER",
+      kind,
     });
     const availability = applicationAvailabilityDates(app.answers, app.cycle.term.clinicDates);
     const acceptance = await prisma.acceptance.findUnique({
@@ -530,12 +558,20 @@ async function addToRosterIfPromoted(
       select: { id: true },
     });
     await prisma.$transaction(async (tx) => {
+      // One active membership per department, as promotion keeps it: a volunteer
+      // joining the same department as a director stops being its volunteer.
+      if (kind === "DIRECTOR") {
+        await tx.termMembership.updateMany({
+          where: { personId, termId: app.cycle.termId, departmentId: department.id, kind: "VOLUNTEER", status: "ACTIVE" },
+          data: { status: "REMOVED" },
+        });
+      }
       // The same baseline promotion writes, and only where none is set, so a
       // membership that existed already keeps whatever it had.
       if (availability.length > 0) {
         await tx.termMembership.updateMany({
           where: {
-            personId, termId: app.cycle.termId, departmentId: department.id, kind: "VOLUNTEER",
+            personId, termId: app.cycle.termId, departmentId: department.id, kind,
             baselineAvailability: { isEmpty: true },
           },
           data: { baselineAvailability: availability },
@@ -657,6 +693,9 @@ export type DualAppointmentRow = {
   /** False once the applicant withdrew. */
   applicationActive: boolean;
   routedDepartmentCode: string | null;
+  /** Every other department that accepted them. Director applications are never
+   *  routed, so this is what names their first department. */
+  otherAcceptedCodes: string[];
   departmentCode: string;
   departmentName: string;
   status: DualAppointmentStatus;
@@ -727,7 +766,10 @@ export async function listDualAppointments(
           departmentChoices: true,
           cycle: { select: { track: true } },
           applicant: { select: { firstName: true, lastName: true } },
-          acceptances: { select: { contract: { select: { status: true } } } },
+          acceptances: {
+            select: { departmentCode: true, contract: { select: { status: true } } },
+            orderBy: { createdAt: "asc" },
+          },
           dualAppointments: { select: { departmentCode: true, status: true } },
         },
       },
@@ -753,6 +795,7 @@ export async function listDualAppointments(
       lastName: app.applicant.lastName,
       applicationActive: app.status === "SUBMITTED",
       routedDepartmentCode: app.routedDepartmentCode,
+      otherAcceptedCodes: app.acceptances.map((a) => a.departmentCode).filter((code) => code !== r.departmentCode),
       departmentCode: r.departmentCode,
       departmentName: nameByCode.get(r.departmentCode) ?? r.departmentCode,
       status: r.status,
